@@ -1,0 +1,62 @@
+{
+ "noisy_band0": {
+  "enclosed": [
+   0.14051500803689176,
+   0.1405150081023241
+  ],
+  "first_unsafe_in_enclosure": true,
+  "float_M": 0.14051506020116117,
+  "float_M_at_most_enclosed_witness": false,
+  "float_M_upper": 0.14051506160601268,
+  "float_M_upper_at_least_enclosed_prefix": true,
+  "float_first_unsafe": 0.14051500809461237
+ },
+ "noisy_band1e-09": {
+  "enclosed": [
+   0.14051493776064916,
+   0.14051520577191212
+  ],
+  "first_unsafe_in_enclosure": true,
+  "float_M": 0.1405149304413031,
+  "float_M_at_most_enclosed_witness": true,
+  "float_M_upper": 0.14051529008311192,
+  "float_M_upper_at_least_enclosed_prefix": true,
+  "float_first_unsafe": 0.14051500809461237
+ },
+ "revival_angular": {
+  "enclosed": [
+   4.3866714888436995,
+   4.386671492929106
+  ],
+  "first_unsafe_in_enclosure": true,
+  "float_M": 4.386671460690167,
+  "float_M_at_most_enclosed_witness": true,
+  "float_M_upper": 4.386671504556855,
+  "float_M_upper_at_least_enclosed_prefix": true,
+  "float_first_unsafe": 4.386671492551054
+ },
+ "revival_lipschitz": {
+  "enclosed": [
+   4.386671490687038,
+   4.386671492729741
+  ],
+  "first_unsafe_in_enclosure": true,
+  "float_M": 4.386671467602188,
+  "float_M_at_most_enclosed_witness": true,
+  "float_M_upper": 4.386671511468874,
+  "float_M_upper_at_least_enclosed_prefix": true,
+  "float_first_unsafe": 4.386671492551054
+ },
+ "touch": {
+  "enclosed": [
+   0.9996014633690178,
+   null
+  ],
+  "first_unsafe_in_enclosure": true,
+  "float_M": 0.9994298854556306,
+  "float_M_at_most_enclosed_witness": true,
+  "float_M_upper": 2.309332948029246,
+  "float_M_upper_at_least_enclosed_prefix": true,
+  "float_first_unsafe": 2.0
+ }
+}

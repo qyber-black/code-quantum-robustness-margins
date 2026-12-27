@@ -1,17 +1,19 @@
 function Hc = traceless(Hhat)
-%TRACELESS Remove the trace part: Hbar = H - (Tr H / N) I.
-%   The trace-amplitude fidelity is invariant under a global phase, and the
-%   trace part of a perturbation structure contributes only such a phase to the
-%   propagator.  Centring therefore leaves the fidelity -- and hence the margin
-%   -- unchanged while making ||Hbar||_F <= ||H||_F, so it can only tighten the
-%   Lipschitz constant (paper, Sec. IV).
+%TRACELESS Traceless part H - (Tr H / N) I of a Hermitian structure matrix.
+%   Hhat - square Hermitian matrix; errors otherwise
+%
+%   Peer of python/src/qrobustness/core.py:traceless.
 
     [n, m] = size(Hhat);
     if n ~= m
         error('qrobustness:traceless:Square', ...
             'structure matrix must be square.');
     end
-    if norm(Hhat - Hhat', 'fro') > 1e-10 * max(1, norm(Hhat, 'fro'))
+    % Elementwise |H - H'| <= atol + rtol*|H'|, as numpy.allclose in
+    % core.traceless.
+    hermitian_rtol = 1e-10;
+    hermitian_atol = 1e-12;
+    if any(any(abs(Hhat - Hhat') > hermitian_atol + hermitian_rtol * abs(Hhat')))
         error('qrobustness:traceless:Hermitian', ...
             'structure matrix must be Hermitian.');
     end

@@ -1,18 +1,21 @@
 function run_synthesize_controllers(varargin)
-%RUN_SYNTHESIZE_CONTROLLERS Ensemble fidelity maximisation -> results/synth-matlab/.
+%RUN_SYNTHESIZE_CONTROLLERS Synthesise controllers by fidelity maximisation.
+%   Writes controllers.csv and meta.json.
 %
-%   Does not modify data/controllers/problem9_tf15_K32_quasi-newton/.
+%   Name-value options:
+%     'n_opt'       - optimisation count (default 100)
+%     'seed'        - first RNG seed (default 0)
+%     'sigma'       - initial control standard deviation (default 1)
+%     'tf'          - gate time (default 15)
+%     'tau'         - interval count (default 32)
+%     'maxiter'     - maximum iterations (default 500)
+%     'ftol'        - tolerance (default 1e-12)
+%     'out'         - output directory (default results/synth-matlab)
+%     'root'        - repository root (default: detected)
+%     'problem_mat' - problem MAT file (default problem9.mat of
+%                     data/controllers/problem9_tf15_K32_quasi-newton)
 %
-%   Name-value:
-%     'n_opt'   100
-%     'seed'    0
-%     'sigma'   1
-%     'tf'      15
-%     'tau'     32
-%     'maxiter' 500
-%     'ftol'    1e-12
-%     'out'     results/synth-matlab
-%     'root'    auto
+%   Peer of scripts/run_synthesize_controllers.py.
 
     p = inputParser;
     addParameter(p, 'n_opt', 100);
@@ -69,7 +72,7 @@ function run_synthesize_controllers(varargin)
     write_controllers_csv(csv_path, rows, opt.tf, opt.tau);
 
     meta = struct();
-    meta.method = 'fminunc-quasi-newton';
+    meta.method = 'L-BFGS-B';
     meta.gradient = 'GRAPE';
     meta.seed = opt.seed;
     meta.n_opt = opt.n_opt;
@@ -92,6 +95,7 @@ function run_synthesize_controllers(varargin)
 end
 
 function write_controllers_csv(path, rows, tf, tau)
+    % Write controllers in the flat format load_controllers reads.
     fid = fopen(path, 'w');
     if fid < 0
         error('Cannot write %s', path);
@@ -110,6 +114,7 @@ function write_controllers_csv(path, rows, tf, tau)
 end
 
 function write_meta_json(path, meta)
+    % Write run provenance beside the controllers, same schema as Python meta.json.
     fid = fopen(path, 'w');
     fprintf(fid, '{\n');
     fprintf(fid, '  "method": "%s",\n', meta.method);
@@ -132,6 +137,7 @@ function write_meta_json(path, meta)
 end
 
 function s = escape_json(s)
+    % Escape a JSON string; core Octave has no JSON encoder.
     s = strrep(s, '\', '\\');
     s = strrep(s, '"', '\"');
 end

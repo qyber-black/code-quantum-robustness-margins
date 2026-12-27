@@ -1,10 +1,5 @@
 function test_compat_graphics()
-% Graphics compatibility helpers behave on both engines.
-%
-% Octave recommends the qt toolkit over gnuplot and has not implemented the
-% 'best' legend location.  The helpers select qt when it is available and ask
-% for the location Octave would substitute anyway, so neither warning is
-% emitted during a figure-producing run.
+% Graphics helpers work on both engines without toolkit or legend-location warnings.
 
     loc = qrobustness.compat.legend_location();
     assert(ischar(loc) && ~isempty(loc), 'legend_location must return a string');
@@ -16,7 +11,7 @@ function test_compat_graphics()
             'Octave has no ''best'' location; expected northeast, got %s', loc);
         assert(any(strcmp(toolkit, available_graphics_toolkits())), ...
             'setup_graphics chose %s, which is not available', toolkit);
-        % qt is the recommended toolkit and must be preferred when usable.
+        % qt is the recommended toolkit; preferred when usable.
         if any(strcmp(available_graphics_toolkits(), 'qt'))
             assert(any(strcmp(toolkit, {'qt', 'gnuplot'})), ...
                 'unexpected toolkit %s', toolkit);
@@ -29,9 +24,8 @@ function test_compat_graphics()
         assert(isempty(toolkit), 'setup_graphics is a no-op on MATLAB');
     end
 
-    % Exporting through the compat layer must not raise the toolkit advisory
-    % or the legend-location substitution.  Octave emits unrelated warnings
-    % from its own internals, so match on those two subjects only.
+    % Export must not raise the toolkit advisory or legend-location warning.
+    % Other Octave warnings are ignored.
     lastwarn('');
     fig = figure('Visible', 'off');
     plot(1:3, 1:3);
@@ -47,6 +41,13 @@ function test_compat_graphics()
         'legend location was substituted: %s', msg);
     assert(exist(tmp, 'file') == 2, 'export_figure wrote no file');
     delete(tmp);
+
+    % Axis name other than x or y is an error.
+    % Peer of the Python test_log10_axis_rejects_an_unknown_axis.
+    f2 = figure('Visible', 'off');
+    c = onCleanup(@() close(f2));
+    assert_error(@() qrobustness.log10_axis(gca, 'z', [1e-3, 1]), ...
+                 'qrobustness:plot:Axis', 'an unknown axis name');
 end
 
 % SPDX-FileCopyrightText: (C) 2026 F. C. Langbein <frank@langbein.org>

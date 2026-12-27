@@ -1,16 +1,13 @@
 cff-version: 1.2.0
-message: If you use this software, please cite both the software and the accompanying preprint.
-title: "Fidelity-Based Quantum Robustness Margins"
+message: If you use this software, please cite it as below.
+title: "Quantum Robustness Margins"
 abstract: >-
-  Toolbox for analysing (and optionally synthesising) piecewise-constant coherent
-  quantum gate controllers under scalar structured Hamiltonian perturbations.
-  Implements the gate-fidelity sensitivity bound, the Lipschitz constant it
-  induces, and an iterative one-dimensional robustness margin certifying finite
-  perturbations that preserve a prescribed fidelity threshold, with peer MATLAB,
-  Octave and Python implementations, cross-language consistency tests, and full
-  reproduction of the accompanying paper's three-qubit case study. Also provides
-  a supplementary comparison with the Kosut-Lidar-Rabitz fundamental bound
-  (arXiv:2507.01215) specialised to this perturbation model.
+  Toolbox for analysing finite-time quantum control under structured
+  Hamiltonian and dissipative uncertainty. It computes fidelity bounds and
+  robustness margins for unitary transformations, state preparation and
+  storage. It also supports synthesis of piecewise-constant gate controls.
+  Python is the reference implementation, with matching MATLAB and Octave
+  routines and cross-language consistency tests.
 type: software
 authors:
   - family-names: Langbein
@@ -46,29 +43,7 @@ keywords:
   - Octave
   - Python
 license: AGPL-3.0-or-later
-version: 1.0.3
-date-released: "2026-10-27"
+version: 1.1.0
 repository-code: "https://qyber.black/spinnet/code-quantum-robustness-margins"
 repository: "https://github.com/qyber-black/code-quantum-robustness-margins"
 url: "https://qyber.black/spinnet/code-quantum-robustness-margins"
-preferred-citation:
-  type: unpublished
-  title: "Fidelity-Based Robustness Margins for Quantum Control"
-  authors:
-    - family-names: O'Neil
-      given-names: S. P.
-      affiliation: "Department of Electrical Engineering & Computer Science, United States Military Academy, NY, USA"
-    - family-names: Langbein
-      given-names: F. C.
-      affiliation: "School of Computer Science and Informatics, Cardiff University, Cardiff, UK"
-    - family-names: Weidner
-      given-names: C. A.
-      affiliation: "Quantum Engineering Technology Laboratories, H. H. Wills Physics Laboratory and Department of Electrical and Electronic Engineering, University of Bristol, Bristol, UK"
-    - family-names: Jonckheere
-      given-names: E. A.
-      affiliation: "Department of Electrical & Computer Engineering, University of Southern California, CA, USA"
-    - family-names: Schirmer
-      given-names: S.
-      affiliation: "Faculty of Science & Engineering, Physics, Swansea University, UK"
-  year: 2026
-  notes: Preprint

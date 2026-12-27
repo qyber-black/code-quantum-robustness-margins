@@ -1,5 +1,8 @@
 function apply_plot_style(fig)
-%APPLY_PLOT_STYLE Force light theme suitable for manuscript figures.
+%APPLY_PLOT_STYLE Apply a light theme to a figure for the manuscript.
+%   fig - figure handle (default gcf)
+%
+%   Peer of python/src/qrobustness/plotting.py:apply_plot_style.
     if nargin < 1 || isempty(fig)
         fig = gcf;
     end
@@ -10,7 +13,7 @@ function apply_plot_style(fig)
         try
             set(ax(k), 'GridColor', [0.15 0.15 0.15], 'GridAlpha', 0.15);
         catch
-            % older Octave may lack GridColor/GridAlpha
+            % Older Octave may lack GridColor/GridAlpha.
         end
     end
     legs = findall(fig, 'Type', 'legend');

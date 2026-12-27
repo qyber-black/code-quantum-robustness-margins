@@ -1,78 +1,76 @@
 function result = iterative_margin(fidelity_fn, L, FT, varargin)
-%ITERATIVE_MARGIN Certified / exploratory 1-D robustness margin.
+%ITERATIVE_MARGIN Robustness margin of a scalar perturbation mu.
 %
 %   result = qrobustness.iterative_margin(fidelity_fn, L, FT, ...)
 %
-%   Preferred certified default is method='algorithm1' (Lipschitz + bisection).
-%   Lipschitz steps rarely overshoot, so Brent/TOMS748 (fzero) polish does not
-%   meaningfully cut fidelity evals versus bisection; keep them as optional
-%   polish only. Aggressive advance (doubling / newton_probe) can cut evals but
-%   drops the full segment certificate unless F is monotone on the ray.
-%   See docs/margin-solvers-notes.md.
+%   Walks from mu0 both ways until F(mu) reaches F_T. Returns
+%   M = min(M_minus, M_plus), a lower bound on the distance from mu0
+%   to the nearest point with F < F_T.
+%
+%   Inputs:
+%     fidelity_fn - handle mu -> F(mu)
+%     L           - Lipschitz constant of F in mu (e.g. L_j), > 0
+%     FT          - fidelity threshold F_T, with F_T < F(mu0)
 %
 %   Name-value options:
-%     'mu0'               (default 0)
-%     'eta'               (default 1e-6)
-%     'omega'             (default [-Inf, Inf])  domain [mu_min, mu_max]
-%     'k_max'             (default 10000)
-%     'method'            (default 'algorithm1')
-%         'algorithm1'         -- paper Alg. 1: Lipschitz + bisection (default)
-%         'lipschitz_brent'    -- Lipschitz + fzero/Brent polish (full certificate;
-%                                little speed gain when overshoot is rare)
-%         'lipschitz_toms748'  -- same as lipschitz_brent in MATLAB (fzero)
-%         'doubling'           -- geometric probe beyond Lip radius + bracket
-%         'newton_probe'       -- Newton-sized probe via zeta_fn + bracket
-%     'root_solver'       (default 'toms748')  'brent'|'toms748'|'bisection'
-%                         (MATLAB maps brent/toms748 to fzero; ignored for algorithm1)
-%     'zeta_fn'           (default [])  required for method='newton_probe'
-%     'return_diagnostics'(default false)  add n_evals, n_steps fields
-%     'margin_tol'        (default [])  if set, certify the margin to this
-%                         relative precision (see ERROR CONTROL below)
+%     'mu0'                - nominal parameter value (default 0)
+%     'eta'                - fidelity stopping band (default 1e-6)
+%     'omega'              - domain [mu_min, mu_max] (default [-Inf, Inf])
+%     'k_max'              - evaluated trial points per direction (default 10000)
+%     'method'             - (default 'algorithm1')
+%                            'algorithm1': Lipschitz steps plus bisection
+%                            'lipschitz_brent', 'lipschitz_toms748': Lipschitz
+%                              steps plus fzero polish
+%                            'doubling': geometric probes, then bracket
+%                            'newton_probe': probes sized via zeta_fn, then bracket
+%     'root_solver'        - 'toms748' (default), 'brent' or 'bisection'; brent
+%                            and toms748 both use fzero; ignored for algorithm1
+%     'zeta_fn'            - handle mu -> zeta(mu); required for newton_probe
+%                            (default [])
+%     'return_diagnostics' - add evaluation counts (default false)
+%     'margin_tol'         - if set, refine the bracket [M, M_upper] until
+%                            (M_upper - M)/M <= margin_tol (default [])
+%     'safe_radius_fn'     - handle F -> certified safe radius; default []
+%                            uses (F - F_T)/L
+%     'safe_radius_at_fn'  - handle (F, mu) -> certified radius at centre mu,
+%                            covering [mu - r, mu + r]; recomputed at each
+%                            centre (sensitivity-aware or input-specific
+%                            gauges); overrides 'safe_radius_fn' (default [])
+%     'eval_tol'           - evaluation band (default 0); a point is safe
+%                            only above FT + eval_tol; a probe in the band
+%                            is unresolved
 %
-%   result fields:
-%     M_minus, M_plus, M, converged_minus, converged_plus,
-%     mu_minus, mu_plus, method, certificate,
-%     status_minus, status_plus, safeguard_minus, safeguard_plus,
-%     M_upper_minus, M_upper_plus, M_upper, margin_uncertainty,
-%     reason_minus, reason_plus
-%     [, n_evals, n_steps, n_evals_continuation, n_evals_refinement]
+%   Output result fields:
+%     M_minus, M_plus, M    - margins below, above mu0 and their minimum
+%     mu_minus, mu_plus     - endpoints reached
+%     converged_minus, converged_plus - false at the iteration limit
+%     status_minus, status_plus - 'eta_band', 'domain_truncated',
+%                            'iteration_limit' or 'stalled'
+%     safeguard_minus, safeguard_plus - true if the bisection safeguard fired
+%     method                - method used
+%     certificate           - 'segment' (F >= F_T from mu0 to the endpoint;
+%                            algorithm1, lipschitz_*) or 'endpoint' (only
+%                            the endpoint; doubling, newton_probe)
+%     M_upper_minus, M_upper_plus, M_upper - upper bounds (Inf without
+%                            margin_tol)
+%     margin_uncertainty    - M_upper - M (Inf without margin_tol)
+%     reason_minus, reason_plus - 'bracketed' (width at tolerance),
+%                            'partial' (rigorous, wider), 'unresolved'
+%                            (halted at an unresolved probe), 'boundary'
+%                            (domain edge while safe; M_upper = Inf),
+%                            'exhausted' (no unsafe point); 'unknown'
+%                            without margin_tol
+%     n_unresolved          - probes within eval_tol of F_T
+%     n_evals, n_steps      - fidelity evaluations and steps
+%                            (return_diagnostics)
+%     n_evals_continuation, n_evals_refinement - counts before/during
+%                            refinement (return_diagnostics)
+%     n_evals_minus, n_evals_plus - evaluations per direction
+%                            (return_diagnostics)
 %
-%     'status_*' reports which Algorithm 1 stopping rule fired in that
-%     direction -- 'eta_band', 'domain_truncated' or 'iteration_limit' -- and
-%     is always populated, independently of margin_tol.  A 'domain_truncated'
-%     result certifies only that the margin is at least the distance to the
-%     edge of omega, so it must not be read as a resolved margin;
-%     'converged_*' cannot distinguish the two and is kept for backward
-%     compatibility.  'safeguard_*' is true if the bisection safeguard fired.
-%     'reason_*' is a different quantity: the margin_tol bracket outcome.
+%   'domain_truncated' bounds the margin by the distance to the edge of omega.
 %
-%   Without margin_tol the bracket fields carry sentinels: M_upper* and
-%   margin_uncertainty are Inf and reason_* is 'unknown'.
-%
-%   ERROR CONTROL
-%     M is always the distance to a point with F >= FT, hence a lower bound on
-%     the true margin: the reported margin is conservative, never optimistic.
-%
-%     'eta' is a fidelity band, not a margin band.  The induced uncertainty in
-%     mu is ~eta/|zeta|, which grows without bound as zeta -> 0, i.e. exactly
-%     for the flat, highly robust controllers of interest.  On the paper case
-%     study the default eta=1e-6 leaves about 5e-4 relative error in M.
-%
-%     With 'margin_tol', an unsafe witness is sought and the component-boundary
-%     bracket refined. Safe samples advance the lower endpoint only when their
-%     connection to the nominal safe component is certified. 'partial' reports
-%     a valid bracket whose width has not reached the requested tolerance.
-%     n_evals_continuation and n_evals_refinement separate the two costs.
-%
-%     'certificate' is 'segment' when every point between mu0 and the endpoint
-%     is certified F >= FT (algorithm1, lipschitz_*), and 'endpoint' when only
-%     the endpoint is (doubling, newton_probe probe beyond the Lipschitz
-%     radius, so a dip below FT in between is not excluded).
-%
-%     'reason_*' is 'bracketed' (an unsafe point was located and refined),
-%     'partial' (certified continuation stalled before the requested width),
-%     'boundary' (the domain edge was reached while still safe -- the margin is
-%     a domain truncation, M_upper = Inf), or 'exhausted'.
+%   Peer of python/src/qrobustness/core.py:iterative_margin.
 
     p = inputParser;
     addParameter(p, 'mu0', 0);
@@ -84,7 +82,11 @@ function result = iterative_margin(fidelity_fn, L, FT, varargin)
     addParameter(p, 'zeta_fn', []);
     addParameter(p, 'return_diagnostics', false);
     addParameter(p, 'margin_tol', []);
+    addParameter(p, 'safe_radius_fn', []);
+    addParameter(p, 'safe_radius_at_fn', []);
+    addParameter(p, 'eval_tol', 0);
     parse(p, varargin{:});
+    eval_tol = p.Results.eval_tol;
     margin_tol = p.Results.margin_tol;
     mu0 = p.Results.mu0;
     eta = p.Results.eta;
@@ -93,6 +95,18 @@ function result = iterative_margin(fidelity_fn, L, FT, varargin)
     method = lower(char(p.Results.method));
     root_solver = lower(char(p.Results.root_solver));
     zeta_fn = p.Results.zeta_fn;
+    safe_radius_fn = p.Results.safe_radius_fn;
+    if isempty(safe_radius_fn)
+        % Default Lipschitz surplus rule.
+        safe_radius_fn = @(F) (F - FT) / L;
+    end
+    % Every radius takes the centre as well as the fidelity.
+    if isempty(p.Results.safe_radius_at_fn)
+        one_point = safe_radius_fn;
+        safe_radius_fn = @(F, mu) one_point(F);
+    else
+        safe_radius_fn = p.Results.safe_radius_at_fn;
+    end
     return_diagnostics = logical(p.Results.return_diagnostics);
 
     if L <= 0
@@ -114,18 +128,32 @@ function result = iterative_margin(fidelity_fn, L, FT, varargin)
     end
 
     n_evals = 0;
+    cache_x = zeros(1, 1024);
+    cache_y = zeros(1, 1024);
     counted_fn = @counted_fidelity;
 
     F0 = counted_fn(mu0);
-    if ~(FT < F0)
+    if ~(FT + eval_tol < F0)
         error('qrobustness:margin:Threshold', ...
-            'Require FT < F(mu0); got FT=%g, F=%g.', FT, F0);
+            'Require FT + eval_tol < F(mu0); got FT=%g, eval_tol=%g, F=%g.', FT, eval_tol, F0);
     end
 
+    if eval_tol > 0
+        % The true fidelity may be as low as F - eval_tol: take radii there.
+        raw_radius = safe_radius_fn;
+        safe_radius_fn = @(F, mu) lower_radius(raw_radius, F, mu, FT, eval_tol);
+    end
+
+    % Continuation accepts a point as safe only above the evaluation band.
+    FT_safe = FT + eval_tol;
+    n0 = n_evals;
     [M_minus, conv_minus, mu_minus, steps_m, status_m, guard_m] = dispatch_one_direction( ...
-        counted_fn, L, FT, mu0, eta, omega, k_max, 1, method, root_solver, zeta_fn);
+        counted_fn, L, FT_safe, mu0, eta, omega, k_max, 1, method, root_solver, zeta_fn, safe_radius_fn, eval_tol > 0);
+    n_m = n_evals - n0;
+    n0 = n_evals;
     [M_plus, conv_plus, mu_plus, steps_p, status_p, guard_p] = dispatch_one_direction( ...
-        counted_fn, L, FT, mu0, eta, omega, k_max, 2, method, root_solver, zeta_fn);
+        counted_fn, L, FT_safe, mu0, eta, omega, k_max, 2, method, root_solver, zeta_fn, safe_radius_fn, eval_tol > 0);
+    n_p = n_evals - n0;
 
     result = struct();
     result.M_minus = M_minus;
@@ -146,23 +174,29 @@ function result = iterative_margin(fidelity_fn, L, FT, varargin)
         result.certificate = 'endpoint';
     end
 
-    % Sentinels matching the Python peer, so the fields exist whether or not
-    % margin_tol was requested.
+    % Python-peer sentinels; fields exist with or without margin_tol.
     result.M_upper_minus = Inf;
     result.M_upper_plus = Inf;
     result.M_upper = Inf;
     result.margin_uncertainty = Inf;
     result.reason_minus = 'unknown';
     result.reason_plus = 'unknown';
+    result.n_unresolved = 0;
 
     continuation_evals = n_evals;
     if ~isempty(margin_tol)
         if ~(margin_tol > 0)
             error('qrobustness:margin:margin_tol', 'margin_tol must be positive.');
         end
-        [lo_m, up_m, why_m] = certify_direction(counted_fn, mu0, mu_minus, FT, 1, omega, margin_tol, L);
-        [lo_p, up_p, why_p] = certify_direction(counted_fn, mu0, mu_plus, FT, 2, omega, margin_tol, L);
-        % The refined safe ends are tighter lower bounds than the eta-based ones.
+        n0 = n_evals;
+        [lo_m, up_m, why_m, unres_m] = certify_direction(counted_fn, mu0, mu_minus, FT, 1, omega, margin_tol, L, ...
+                                                         safe_radius_fn, eval_tol);
+        n_m = n_m + n_evals - n0;
+        n0 = n_evals;
+        [lo_p, up_p, why_p, unres_p] = certify_direction(counted_fn, mu0, mu_plus, FT, 2, omega, margin_tol, L, ...
+                                                         safe_radius_fn, eval_tol);
+        n_p = n_p + n_evals - n0;
+        % Refined safe ends are tighter lower bounds than the eta-based ones.
         result.M_minus = max(result.M_minus, lo_m);
         result.M_plus = max(result.M_plus, lo_p);
         result.M = min(result.M_minus, result.M_plus);
@@ -172,49 +206,100 @@ function result = iterative_margin(fidelity_fn, L, FT, varargin)
         result.margin_uncertainty = result.M_upper - result.M;
         result.reason_minus = why_m;
         result.reason_plus = why_p;
+        result.n_unresolved = unres_m + unres_p;
     end
 
     if return_diagnostics
         result.n_evals = n_evals;
+        result.n_evals_minus = n_m;
+        result.n_evals_plus = n_p;
         result.n_evals_continuation = continuation_evals;
         result.n_evals_refinement = n_evals - continuation_evals;
         result.n_steps = steps_m + steps_p;
     end
 
     function y = counted_fidelity(mu)
+        % Each point is evaluated once; repeats come from the cache.
+        i = find(cache_x(1:n_evals) == mu, 1);
+        if ~isempty(i)
+            y = cache_y(i);
+            return
+        end
         y = fidelity_fn(mu);
         n_evals = n_evals + 1;
+        if n_evals > numel(cache_x)
+            cache_x(2 * n_evals) = 0;
+            cache_y(2 * n_evals) = 0;
+        end
+        cache_x(n_evals) = mu;
+        cache_y(n_evals) = y;
     end
+
 end
 
-function [M_refined, M_upper, reason] = certify_direction(fidelity_fn, mu0, mu_end, FT, ell, omega, margin_tol, L)
-%CERTIFY_DIRECTION Refine a component-boundary bracket with certified promotion.
+function [M_refined, M_upper, reason, n_unresolved] = certify_direction(fidelity_fn, mu0, mu_end, FT, ell, omega, margin_tol, ...
+                                                                       L, safe_radius_fn, eval_tol)
+%CERTIFY_DIRECTION Bracket the first boundary along one direction.
+%   mu_end is the safe-radius continuation endpoint from mu0. Probes
+%   outward for an unsafe point, then refines the bracket. The certified
+%   end advances to a safe candidate only if |cand - mu_cert| <=
+%   safe_radius_fn(F(cand), cand); otherwise continuation bridges the gap,
+%   so a later safe point is never promoted. Returns
+%   [M_refined, M_upper, reason, n_unresolved]; reason as in ITERATIVE_MARGIN.
+
+    if nargin < 8 || isempty(L)
+        L = 0.0;
+    end
+    if nargin < 9
+        safe_radius_fn = [];
+    end
+    if isempty(safe_radius_fn) && L > 0.0
+        safe_radius_fn = @(F, mu) (F - FT) / L;
+    end
+    if nargin < 10 || isempty(eval_tol)
+        eval_tol = 0;
+    end
+    n_unresolved = 0;
 
     sign_step = (-1)^ell;
     mu_lo = omega(1);
     mu_hi = omega(2);
     scale = max(abs(mu_end - mu0), 1e-12);
 
+    % Probe outward for an unsafe witness; the certified end advances
+    % only under the promotion rule.
     mu_cert = mu_end;
     frontier = mu_end;
     mu_unsafe = [];
     step = max(margin_tol * scale, 1e-15);
-    for i = 1:200
+    probe_cap = 200; % qrobustness.core.PROBE_CAP
+    for i = 1:probe_cap
         cand = min(max(frontier + sign_step * step, mu_lo), mu_hi);
         if cand == frontier
             M_refined = abs(mu0 - mu_cert);
             M_upper = Inf;
             reason = 'boundary';
-            return;
+            return
         end
-        if fidelity_fn(cand) < FT
+        F_cand = fidelity_fn(cand);
+        if F_cand < FT - eval_tol
             mu_unsafe = cand;
-            break;
+            break
         end
-        if can_promote(fidelity_fn, cand, mu_cert, FT, L)
+        if eval_tol > 0 && abs(F_cand - FT) <= eval_tol
+            % Unresolved in the evaluation band: probe further out.
+            n_unresolved = n_unresolved + 1;
+            frontier = cand;
+            step = step * 2;
+            continue
+        end
+        if promote_ok(fidelity_fn, cand, mu_cert, FT, safe_radius_fn, eval_tol)
             mu_cert = cand;
         else
-            mu_cert = continue_toward(fidelity_fn, mu_cert, cand, FT, L, sign_step);
+            % A stall below a pointwise-safe sample leaves the boundary
+            % in (mu_cert, cand). Keep probing for an unsafe witness.
+            mu_cert = continue_toward(fidelity_fn, mu_cert, cand, FT, ...
+                                      sign_step, safe_radius_fn, eval_tol);
         end
         frontier = cand;
         step = step * 2;
@@ -223,32 +308,45 @@ function [M_refined, M_upper, reason] = certify_direction(fidelity_fn, mu0, mu_e
         M_refined = abs(mu0 - mu_cert);
         M_upper = Inf;
         reason = 'exhausted';
-        return;
+        return
     end
 
+    % Unsafe midpoints tighten the upper witness. Safe midpoints advance
+    % the certified end only by promotion or bridged continuation.
     target = max(margin_tol * max(abs(mu_cert - mu0), 1e-300), ...
                  1e-16 * max(1, abs(mu_cert)));
-    for i = 1:200
+    for i = 1:probe_cap
         if abs(mu_unsafe - mu_cert) <= target
-            break;
+            break
         end
         mid = 0.5 * (mu_cert + mu_unsafe);
         if mid == mu_cert || mid == mu_unsafe
-            break;  % fp64 floor
+            break   % fp64 floor
         end
-        if fidelity_fn(mid) < FT
+        F_mid = fidelity_fn(mid);
+        if F_mid < FT - eval_tol
             mu_unsafe = mid;
-            continue;
+            continue
         end
-        if can_promote(fidelity_fn, mid, mu_cert, FT, L)
+        if eval_tol > 0 && abs(F_mid - FT) <= eval_tol
+            % Unresolved midpoint: neither end moves; bracket rigorous, wider than requested.
+            n_unresolved = n_unresolved + 1;
+            M_refined = abs(mu0 - mu_cert);
+            M_upper = abs(mu0 - mu_unsafe);
+            reason = 'unresolved';
+            return
+        end
+        if promote_ok(fidelity_fn, mid, mu_cert, FT, safe_radius_fn, eval_tol)
             mu_cert = mid;
         else
-            reached = continue_toward(fidelity_fn, mu_cert, mid, FT, L, sign_step);
+            reached = continue_toward(fidelity_fn, mu_cert, mid, FT, ...
+                                      sign_step, safe_radius_fn, eval_tol);
             if reached == mu_cert
+                % Continuation stalled: rigorous bracket, wider than tolerance.
                 M_refined = abs(mu0 - mu_cert);
                 M_upper = abs(mu0 - mu_unsafe);
                 reason = 'partial';
-                return;
+                return
             end
             mu_cert = reached;
         end
@@ -262,67 +360,98 @@ function [M_refined, M_upper, reason] = certify_direction(fidelity_fn, mu0, mu_e
     end
 end
 
-function yes = can_promote(fidelity_fn, cand, cert, FT, L)
+function ok = promote_ok(fidelity_fn, cand, cert, FT, safe_radius_fn, eval_tol)
+%PROMOTE_OK Whether the certified end may advance to cand in a single step.
     F = fidelity_fn(cand);
-    yes = F >= FT && abs(cand - cert) <= (F - FT)/L;
+    % eval_tol == 0 keeps F == FT safe. A positive band is closed, so
+    % F == FT + eval_tol is unresolved and is not promoted.
+    if eval_tol > 0
+        below = F <= FT + eval_tol;
+    else
+        below = F < FT;
+    end
+    if below
+        ok = false;
+        return
+    end
+    if isempty(safe_radius_fn)
+        % No radius rule: promote by continuation only, never across a gap.
+        ok = (cand == cert);
+        return
+    end
+    ok = abs(cand - cert) <= safe_radius_fn(F, cand);
 end
 
-function cert = continue_toward(fidelity_fn, cert, target_pt, FT, L, sign_step)
-    for k = 1:64
+function cert = continue_toward(fidelity_fn, cert, target_pt, FT, sign_step, safe_radius_fn, eval_tol)
+%CONTINUE_TOWARD Safe-radius continuation from cert toward target_pt.
+%   Returns the furthest certified point.
+    if isempty(safe_radius_fn)
+        return
+    end
+    for i = 1:64
         F = fidelity_fn(cert);
-        if F < FT
-            return;
+        if eval_tol > 0
+            below = F <= FT + eval_tol;
+        else
+            below = F < FT;
         end
-        step_r = (F - FT)/L;
-        if step_r <= abs(target_pt - cert)*1e-15 + 1e-300
-            return;
+        if below
+            return
+        end
+        step_r = safe_radius_fn(F, cert);
+        if step_r <= abs(target_pt - cert) * 1e-15 + 1e-300
+            return   % stalled at the band
         end
         nxt = cert + sign_step * min(step_r, abs(target_pt - cert));
         if sign_step * (nxt - target_pt) >= 0
-            if fidelity_fn(target_pt) >= FT
+            Ft = fidelity_fn(target_pt);
+            if (eval_tol > 0 && Ft > FT + eval_tol) || (eval_tol == 0 && Ft >= FT)
                 cert = target_pt;
             end
-            return;
+            return
         end
         cert = nxt;
     end
 end
 
 function [M, converged, mu_end, n_steps, status, guard] = dispatch_one_direction( ...
-        fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, method, root_solver, zeta_fn)
+        fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, method, root_solver, zeta_fn, safe_radius_fn, strict)
+% One direction of the chosen method. ell = 1: negative; ell = 2: positive.
     guard = false;
     switch method
         case 'algorithm1'
             [M, converged, mu_end, n_steps, status, guard] = one_direction_lipschitz( ...
-                fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, 'bisection');
+                fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, 'bisection', safe_radius_fn, strict);
         case 'lipschitz_brent'
             [M, converged, mu_end, n_steps, status, guard] = one_direction_lipschitz( ...
-                fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, 'brent');
+                fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, 'brent', safe_radius_fn, strict);
         case 'lipschitz_toms748'
-            % MATLAB has no TOMS748; use fzero (Brent-like) with the same API name.
+            % MATLAB has no TOMS748; fzero (Brent-like) is used under that name.
             [M, converged, mu_end, n_steps, status, guard] = one_direction_lipschitz( ...
-                fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, 'toms748');
+                fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, 'toms748', safe_radius_fn, strict);
         case 'doubling'
             rs = root_solver;
-            if strcmp(rs, 'bisection'), rs = 'toms748'; end
+            if strcmp(rs, 'bisection'); rs = 'toms748'; end
             [M, converged, mu_end, n_steps, status, guard] = one_direction_doubling( ...
-                fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, rs);
+                fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, rs, safe_radius_fn, strict);
         case 'newton_probe'
             rs = root_solver;
-            if strcmp(rs, 'bisection'), rs = 'toms748'; end
+            if strcmp(rs, 'bisection'); rs = 'toms748'; end
             [M, converged, mu_end, n_steps, status, guard] = one_direction_newton_probe( ...
-                fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, rs, zeta_fn);
+                fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, rs, zeta_fn, safe_radius_fn, strict);
         otherwise
             error('qrobustness:margin:method', 'Unknown method=%s.', method);
     end
 end
 
 function [M, converged, mu_end, n_steps, status, guard] = one_direction_lipschitz( ...
-        fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, root_solver)
+        fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, root_solver, safe_radius_fn, strict)
+% Algorithm 1: advance by the certified safe radius, so every point from
+% mu0 to the endpoint is certified.
     sign_step = (-1)^ell;
     mu_lo = omega(1);
     mu_hi = omega(2);
-    k = 1;  % counts evaluated trial points, so k_max of them are allowed
+    k = 1;  % evaluated trial points; k_max of them are permitted
     n_steps = 0;
     mu = mu0;
     Fmu = fidelity_fn(mu);
@@ -332,18 +461,26 @@ function [M, converged, mu_end, n_steps, status, guard] = one_direction_lipschit
     guard = false;
 
     while true
-        mu_next = min(max(mu + sign_step * (Fmu - FT) / L, mu_lo), mu_hi);
+        mu_next = min(max(mu + sign_step * safe_radius_fn(Fmu, mu), mu_lo), mu_hi);
         F_next = fidelity_fn(mu_next);
-        if F_next < FT
+        if ~is_safe(F_next, FT, strict)
             guard = true;
             [mu_next, F_next] = bracket_root_safe( ...
-                fidelity_fn, mu, mu_next, FT, eta, root_solver);
+                fidelity_fn, mu, mu_next, FT, eta, root_solver, strict);
         end
         [done, converged, M, status] = stop_one_direction( ...
-            mu0, mu_next, F_next, FT, eta, mu_lo, mu_hi, k, k_max);
+            mu0, mu_next, F_next, FT, eta, mu_lo, mu_hi, k, k_max, strict);
         if done
             mu_end = mu_next;
-            return;
+            return
+        end
+        if sign_step * (mu_next - mu) <= 4 * eps * max(1, abs(mu))
+            % No progress beyond floating-point resolution.
+            M = abs(mu0 - mu);
+            converged = false;
+            mu_end = mu;
+            status = 'stalled';
+            return
         end
         k = k + 1;
         n_steps = n_steps + 1;
@@ -353,52 +490,54 @@ function [M, converged, mu_end, n_steps, status, guard] = one_direction_lipschit
 end
 
 function [M, converged, mu_end, n_steps, status, guard] = one_direction_doubling( ...
-        fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, root_solver)
+        fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, root_solver, safe_radius_fn, strict)
+% Geometric search: only the endpoint is certified, because a doubled
+% step may leap over an unsafe gap.
     sign_step = (-1)^ell;
     mu_lo = omega(1);
     mu_hi = omega(2);
     n_steps = 0;
     mu_safe = mu0;
     F_safe = fidelity_fn(mu_safe);
-    step = max((F_safe - FT) / L, eta / max(L, 1e-30));
+    step = max(safe_radius_fn(F_safe, mu_safe), eta / max(L, 1e-30));
     mu_probe = min(max(mu_safe + sign_step * step, mu_lo), mu_hi);
     F_probe = fidelity_fn(mu_probe);
-    k = 1;  % counts evaluated trial points, so k_max of them are allowed
+    k = 1;  % evaluated trial points; k_max of them are permitted
     guard = false;
 
-    while F_probe >= FT
+    while is_safe(F_probe, FT, strict)
         if on_boundary(mu_probe, mu_lo, mu_hi)
             [~, converged, M, status] = stop_one_direction( ...
-                mu0, mu_probe, F_probe, FT, eta, mu_lo, mu_hi, k, k_max);
+                mu0, mu_probe, F_probe, FT, eta, mu_lo, mu_hi, k, k_max, strict);
             mu_end = mu_probe;
-            return;
+            return
         end
-        if (F_probe - FT >= 0) && (F_probe - FT < eta)
+        if is_safe(F_probe, FT, strict) && (F_probe - FT < eta)
             M = abs(mu0 - mu_probe);
             converged = true;
             mu_end = mu_probe;
             status = 'eta_band';
-            return;
+            return
         end
         if k >= k_max
             M = abs(mu0 - mu_probe);
             converged = false;
             mu_end = mu_probe;
             status = 'iteration_limit';
-            return;
+            return
         end
         mu_safe = mu_probe;
         F_safe = F_probe; %#ok<NASGU>
         step = 2 * step;
         mu_probe = min(max(mu_safe + sign_step * step, mu_lo), mu_hi);
         if abs(mu_probe - mu_safe) <= 0
-            % The doubled probe cannot move off mu_safe: the domain edge (or
-            % the fp64 floor) is reached while still safe.
+            % Doubled probe cannot leave mu_safe: domain edge or fp64 floor,
+            % still safe.
             M = abs(mu0 - mu_safe);
             converged = true;
             mu_end = mu_safe;
             status = 'domain_truncated';
-            return;
+            return
         end
         F_probe = fidelity_fn(mu_probe);
         k = k + 1;
@@ -406,7 +545,7 @@ function [M, converged, mu_end, n_steps, status, guard] = one_direction_doubling
     end
 
     [mu_end, ~] = bracket_root_safe( ...
-        fidelity_fn, mu_safe, mu_probe, FT, eta, root_solver);
+        fidelity_fn, mu_safe, mu_probe, FT, eta, root_solver, strict);
     M = abs(mu0 - mu_end);
     converged = true;
     status = 'eta_band';
@@ -414,11 +553,13 @@ function [M, converged, mu_end, n_steps, status, guard] = one_direction_doubling
 end
 
 function [M, converged, mu_end, n_steps, status, guard] = one_direction_newton_probe( ...
-        fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, root_solver, zeta_fn)
+        fidelity_fn, L, FT, mu0, eta, omega, k_max, ell, root_solver, zeta_fn, safe_radius_fn, strict)
+% Slope-guided search: zeta_fn aims the next trial. Endpoint-certified,
+% as in doubling.
     sign_step = (-1)^ell;
     mu_lo = omega(1);
     mu_hi = omega(2);
-    k = 1;  % counts evaluated trial points, so k_max of them are allowed
+    k = 1;  % evaluated trial points; k_max of them are permitted
     n_steps = 0;
     mu = mu0;
     Fmu = fidelity_fn(mu);
@@ -427,7 +568,7 @@ function [M, converged, mu_end, n_steps, status, guard] = one_direction_newton_p
     guard = false;
 
     while true
-        lip_step = (Fmu - FT) / L;
+        lip_step = safe_radius_fn(Fmu, mu);
         zeta = zeta_fn(mu);
         if abs(zeta) > 1e-14
             newt_step = abs((Fmu - FT) / zeta);
@@ -437,36 +578,36 @@ function [M, converged, mu_end, n_steps, status, guard] = one_direction_newton_p
         step = max(lip_step, newt_step);
         mu_next = min(max(mu + sign_step * step, mu_lo), mu_hi);
         F_next = fidelity_fn(mu_next);
-        if F_next < FT
+        if ~is_safe(F_next, FT, strict)
             [mu_next, F_next] = bracket_root_safe( ...
-                fidelity_fn, mu, mu_next, FT, eta, root_solver);
+                fidelity_fn, mu, mu_next, FT, eta, root_solver, strict);
             M = abs(mu0 - mu_next);
             converged = true;
             mu_end = mu_next;
             status = 'eta_band';
             guard = true;
-            return;
+            return
         end
         [done, converged, M, status] = stop_one_direction( ...
-            mu0, mu_next, F_next, FT, eta, mu_lo, mu_hi, k, k_max);
+            mu0, mu_next, F_next, FT, eta, mu_lo, mu_hi, k, k_max, strict);
         if done
             mu_end = mu_next;
-            return;
+            return
         end
         if step > lip_step * (1 + 1e-12) && (F_next - FT) >= eta
             step2 = 2 * step;
             mu_probe = min(max(mu_next + sign_step * step2, mu_lo), mu_hi);
             F_probe = fidelity_fn(mu_probe);
             n_steps = n_steps + 1;
-            if F_probe < FT
+            if ~is_safe(F_probe, FT, strict)
                 [mu_next, F_next] = bracket_root_safe( ...
-                    fidelity_fn, mu_next, mu_probe, FT, eta, root_solver);
+                    fidelity_fn, mu_next, mu_probe, FT, eta, root_solver, strict);
                 M = abs(mu0 - mu_next);
                 converged = true;
                 mu_end = mu_next;
                 status = 'eta_band';
                 guard = true;
-                return;
+                return
             end
             mu = mu_next;
             Fmu = F_next;
@@ -481,24 +622,27 @@ function [M, converged, mu_end, n_steps, status, guard] = one_direction_newton_p
 end
 
 function [done, converged, M, status] = stop_one_direction( ...
-        mu0, mu_next, F_next, FT, eta, mu_lo, mu_hi, k, k_max)
+        mu0, mu_next, F_next, FT, eta, mu_lo, mu_hi, k, k_max, strict)
+% Stopping rules, in order: domain edge, eta band, iteration limit.
+% Returns which fired, so a truncated result is reported as unresolved.
     if on_boundary(mu_next, mu_lo, mu_hi) && (F_next - FT >= eta)
         done = true; converged = true; M = abs(mu0 - mu_next);
-        status = 'domain_truncated'; return;
+        status = 'domain_truncated'; return
     end
-    if (F_next - FT >= 0) && (F_next - FT < eta)
+    if is_safe(F_next, FT, strict) && (F_next - FT < eta)
         done = true; converged = true; M = abs(mu0 - mu_next);
-        status = 'eta_band'; return;
+        status = 'eta_band'; return
     end
     if k >= k_max
         done = true; converged = false; M = abs(mu0 - mu_next);
-        status = 'iteration_limit'; return;
+        status = 'iteration_limit'; return
     end
     done = false; converged = true; M = abs(mu0 - mu_next);
     status = 'running';
 end
 
 function tf = on_boundary(mu, mu_lo, mu_hi)
+% True if mu lies on a finite domain edge, up to floating-point slack.
     tf = false;
     if isfinite(mu_lo) && abs(mu - mu_lo) <= max(1e-15, 10 * eps * abs(mu_lo))
         tf = true;
@@ -509,29 +653,33 @@ function tf = on_boundary(mu, mu_lo, mu_hi)
 end
 
 function [mu_safe, F_safe] = bracket_root_safe( ...
-        fidelity_fn, mu_safe0, mu_bad, FT, eta, root_solver)
+        fidelity_fn, mu_safe0, mu_bad, FT, eta, root_solver, strict)
+% Step back from an unsafe point to a safe one. The safeguard fires when
+% an under-estimated L let a certified step overshoot the threshold.
     if strcmp(root_solver, 'bisection')
-        [mu_safe, F_safe] = bisect_safe(fidelity_fn, mu_safe0, mu_bad, FT, eta);
-        return;
+        [mu_safe, F_safe] = bisect_safe(fidelity_fn, mu_safe0, mu_bad, FT, eta, strict);
+        return
     end
 
     g = @(mu) fidelity_fn(mu) - FT;
-    if g(mu_safe0) < 0
-        error('qrobustness:margin:bracket', 'mu_safe must satisfy F >= FT');
+    if ~is_safe(fidelity_fn(mu_safe0), FT, strict)
+        error('qrobustness:margin:bracket', 'mu_safe must lie on the safe side of FT');
     end
-    if g(mu_bad) >= 0
+    if is_safe(fidelity_fn(mu_bad), FT, strict)
         mu_safe = mu_safe0;
         F_safe = fidelity_fn(mu_safe0);
-        return;
+        return
+    end
+
+    if ~(g(mu_safe0) > 0 && g(mu_bad) < 0)
+        [mu_safe, F_safe] = bisect_safe(fidelity_fn, mu_safe0, mu_bad, FT, eta, strict);
+        return
     end
 
     xtol = max(eta / 10, 1e-14 * max([1, abs(mu_safe0), abs(mu_bad)]));
     a = min(mu_safe0, mu_bad);
     b = max(mu_safe0, mu_bad);
-    % fzero is Brent-like; used for both 'brent' and 'toms748' in MATLAB.
-    % TolX must match the Python xtol, otherwise fzero solves to ~eps while
-    % brentq/toms748 solve to eta/10 and the two engines land on different
-    % points at the xtol level.
+    % fzero serves 'brent' and 'toms748'. TolX matches Python xtol (eta/10).
     root = fzero(g, [a, b], optimset('TolX', xtol));
     toward_safe = sign(mu_safe0 - root);
     if toward_safe == 0
@@ -543,27 +691,27 @@ function [mu_safe, F_safe] = bracket_root_safe( ...
     mu_try = root + toward_safe * xtol;
     mu_try = min(max(mu_try, a), b);
     F_try = fidelity_fn(mu_try);
-    if F_try >= FT
+    if is_safe(F_try, FT, strict)
         mu_safe = mu_try;
         F_safe = F_try;
-        return;
+        return
     end
-    [mu_safe, F_safe] = bisect_safe(fidelity_fn, mu_safe0, mu_bad, FT, eta);
+    [mu_safe, F_safe] = bisect_safe(fidelity_fn, mu_safe0, mu_bad, FT, eta, strict);
 end
 
-function [mu_safe, F_safe] = bisect_safe(fidelity_fn, mu_safe0, mu_bad, FT, eta)
-    % mu_safe0 has F >= FT (caller invariant); mu_bad has F < FT
+function [mu_safe, F_safe] = bisect_safe(fidelity_fn, mu_safe0, mu_bad, FT, eta, strict)
+    % mu_safe0 has F >= FT (caller invariant); mu_bad has F < FT.
     a = mu_safe0;
     b = mu_bad;
     Fa = fidelity_fn(a);
     for it = 1:60
         mid = 0.5 * (a + b);
         Fm = fidelity_fn(mid);
-        if Fm >= FT
+        if is_safe(Fm, FT, strict)
             a = mid;
             Fa = Fm;
             if (Fa - FT) < eta
-                break;
+                break
             end
         else
             b = mid;
@@ -571,6 +719,24 @@ function [mu_safe, F_safe] = bisect_safe(fidelity_fn, mu_safe0, mu_bad, FT, eta)
     end
     mu_safe = a;
     F_safe = Fa;
+end
+
+function tf = is_safe(F, FT, strict)
+% Safe side of FT. A positive band (strict) leaves equality unresolved.
+    if strict
+        tf = F > FT;
+    else
+        tf = F >= FT;
+    end
+end
+
+function r = lower_radius(raw_radius, F, mu, FT, eval_tol)
+    % Safe radius at F - eval_tol; zero unless F - eval_tol exceeds FT.
+    if F - eval_tol > FT
+        r = raw_radius(F - eval_tol, mu);
+    else
+        r = 0;
+    end
 end
 
 % SPDX-FileCopyrightText: (C) 2026 F. C. Langbein <frank@langbein.org>

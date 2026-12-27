@@ -6,7 +6,22 @@
 # SPDX-FileCopyrightText: (C) 2026 E. A. Jonckheere <jonckhee@usc.edu>
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Benchmark selectable margin solvers against Algorithm 1."""
+"""Time iterative_margin solvers against Algorithm 1.
+
+This is a developer benchmark; no artefact reads its output. Each METHODS
+entry on three synthetic landscapes and, unless --skip-case-study,
+H0, H1, H2 of the first --controllers of the main ensemble.
+Re-checks every margin against FT.
+Options: --controllers N (default 3), --skip-case-study.
+
+Writes results/bench-margin-solvers/bench_margin_solvers.csv:
+    case, method: landscape and solver.
+    M, M_minus, M_plus, n_evals, n_steps: margin, arms, evaluations,
+        steps.
+    wall_s: wall-clock seconds (indicative; varies with load).
+    cert_ok: whether F(+-M) >= FT - CERT_TOL.
+    dM, eval_ratio: |M - M_alg1| and n_evals / n_evals_alg1.
+"""
 
 from __future__ import annotations
 
@@ -20,16 +35,28 @@ from qrobustness import (
     differential_sensitivity,
     iterative_margin,
     lipschitz_constant,
-    load_controllers,
-    load_problem,
     make_fidelity_fn,
     perturbed_hamiltonians,
     structure_constant,
 )
 
+from _drivers import DEFAULT_ETA, DEFAULT_FT, load_ensemble
+
 ROOT = Path(__file__).resolve().parents[1]
-CTRL = ROOT / "data/controllers/problem9_tf15_K32_quasi-newton"
 OUT = ROOT / "results/bench-margin-solvers"
+
+# Slack for re-checking F(+-M) >= FT: the rounding of one fidelity evaluation.
+CERT_TOL = 1e-12
+
+# Threshold and constants of the synthetic landscapes.
+SYNTH_FT = 0.99
+SYNTH_ETA = 1e-8
+SYNTH_L = 0.05
+SYNTH_L_LARGE = 10.0
+SYNTH_ETA_LARGE = 1e-6
+
+# Quadrature nodes for the Newton probe's slope estimate (direction only).
+PROBE_QUAD = 16
 
 METHODS = (
     "algorithm1",
@@ -41,19 +68,20 @@ METHODS = (
 
 
 def _run_one(name, fidelity_fn, L, FT, eta, method, zeta_fn=None):
-    kwargs = dict(
-        mu0=0.0,
-        eta=eta,
-        method=method,
-        return_diagnostics=True,
-    )
+    """One solver on one landscape; re-check certificate."""
+    kwargs = {
+        "mu0": 0.0,
+        "eta": eta,
+        "method": method,
+        "return_diagnostics": True,
+    }
     if method == "newton_probe":
         kwargs["zeta_fn"] = zeta_fn
     t0 = time.perf_counter()
     res = iterative_margin(fidelity_fn, L, FT, **kwargs)
     wall = time.perf_counter() - t0
-    cert_m = fidelity_fn(-res.M) >= FT - 1e-12
-    cert_p = fidelity_fn(res.M) >= FT - 1e-12
+    cert_m = fidelity_fn(-res.M) >= FT - CERT_TOL
+    cert_p = fidelity_fn(res.M) >= FT - CERT_TOL
     return {
         "case": name,
         "method": method,
@@ -68,10 +96,13 @@ def _run_one(name, fidelity_fn, L, FT, eta, method, zeta_fn=None):
 
 
 def synthetic_cases():
-    FT = 0.99
-    eta = 1e-8
-    L = 0.05
-    mono = lambda mu: max(0.0, 1.0 - 0.05 * abs(mu))
+    """Toy landscapes: monotone, non-monotone, large L."""
+    FT = SYNTH_FT
+    eta = SYNTH_ETA
+    L = SYNTH_L
+
+    def mono(mu):
+        return max(0.0, 1.0 - 0.05 * abs(mu))
 
     def zeta_mono(mu: float) -> float:
         if mu > 0:
@@ -80,7 +111,7 @@ def synthetic_cases():
             return 0.05
         return -0.05
 
-    # Non-monotone: dips below FT then recovers (stresses aggressive probes).
+    # Non-monotone: dips below FT and then recovers (stresses aggressive probes).
     def nonmono(mu: float) -> float:
         a = abs(mu)
         if a < 0.1:
@@ -97,18 +128,31 @@ def synthetic_cases():
     rows = []
     for method in METHODS:
         rows.append(_run_one("synthetic_mono", mono, L, FT, eta, method, zeta_mono))
-        rows.append(_run_one("synthetic_nonmono", nonmono, L, FT, eta, method, zeta_nonmono))
-    # Large-L overshoot stress on monotone landscape.
+        rows.append(
+            _run_one("synthetic_nonmono", nonmono, L, FT, eta, method, zeta_nonmono)
+        )
+    # Large-L overshoot stress on a monotone landscape.
     for method in METHODS:
-        rows.append(_run_one("synthetic_mono_L10", mono, 10.0, FT, 1e-6, method, zeta_mono))
+        rows.append(
+            _run_one(
+                "synthetic_mono_L10",
+                mono,
+                SYNTH_L_LARGE,
+                FT,
+                SYNTH_ETA_LARGE,
+                method,
+                zeta_mono,
+            )
+        )
     return rows
 
 
 def case_study_rows(n_controllers: int = 3):
-    FT = 0.999
-    eta = 1e-6
-    problem = load_problem(CTRL / "problem9.mat")
-    controllers = load_controllers(CTRL / "controllers.csv", 1e-4)[:n_controllers]
+    """First ``n_controllers`` of the main ensemble."""
+    FT = DEFAULT_FT
+    eta = DEFAULT_ETA
+    problem, controllers = load_ensemble()
+    controllers = controllers[:n_controllers]
     rows = []
     for ci, c in enumerate(controllers):
         dt = c["tf"] / c["tau"]
@@ -149,7 +193,9 @@ def case_study_rows(n_controllers: int = 3):
                     c["u2"],
                     structure,
                 )
-                return differential_sensitivity(H_list, dH, dt, problem["Uf"], n_quad=16)
+                return differential_sensitivity(
+                    H_list, dH, dt, problem["Uf"], n_quad=PROBE_QUAD
+                )
 
             name = f"ctrl{ci}_{structure}"
             for method in METHODS:
@@ -158,6 +204,7 @@ def case_study_rows(n_controllers: int = 3):
 
 
 def attach_baseline_delta(rows):
+    """Append margin gap and evaluation ratio versus Algorithm 1."""
     by_case = {}
     for r in rows:
         by_case.setdefault(r["case"], {})[r["method"]] = r
@@ -177,9 +224,11 @@ def attach_baseline_delta(rows):
 
 
 def main():
+    """Run selected benchmarks and write the comparison table."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--controllers", type=int, default=3)
     ap.add_argument("--skip-case-study", action="store_true")
+    ap.add_argument("--out", type=Path, default=None, help="CSV path for the table")
     args = ap.parse_args()
 
     rows = synthetic_cases()
@@ -188,7 +237,7 @@ def main():
     rows = attach_baseline_delta(rows)
 
     OUT.mkdir(parents=True, exist_ok=True)
-    csv_path = OUT / "bench_margin_solvers.csv"
+    csv_path = args.out if args.out is not None else OUT / "bench_margin_solvers.csv"
     fields = [
         "case",
         "method",
@@ -203,7 +252,8 @@ def main():
         "eval_ratio",
     ]
     with csv_path.open("w", newline="") as f:
-        # lineterminator: LF everywhere, matching the MATLAB peers.
+        # LF line endings, as the MATLAB peers write.
+
         w = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
         w.writeheader()
         for r in rows:
@@ -211,7 +261,8 @@ def main():
 
     print(f"Wrote {csv_path}")
     print(
-        f"{'case':<22} {'method':<20} {'n_evals':>8} {'eval_ratio':>10} " f"{'dM':>12} {'cert':>5}"
+        f"{'case':<22} {'method':<20} {'n_evals':>8} {'eval_ratio':>10} "
+        f"{'dM':>12} {'cert':>5}"
     )
     for r in rows:
         er = r["eval_ratio"]

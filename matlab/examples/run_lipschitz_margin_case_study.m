@@ -1,21 +1,25 @@
 function run_lipschitz_margin_case_study(varargin)
-%RUN_LIPSCHITZ_MARGIN_CASE_STUDY Reproduce the three-qubit robustness-margin case study.
+%RUN_LIPSCHITZ_MARGIN_CASE_STUDY Margins M, sensitivities zeta and figures
+%   for the three-qubit case study.
 %
 %   Name-value options:
-%     'max_controllers'  [] = all accepted (61); set small for smoke runs
-%     'FT'               0.999
-%     'max_error'        1e-4
-%     'eta'              1e-6
-%     'do_sweep'         true  (fidelity-vs-delta overlays)
-%     'root'             auto-detect repo root
-%     'controller_set'   'problem9_tf15_K32_quasi-newton' (under data/controllers/)
-%     'controller_dir'   '' -> data/controllers/<controller_set>; or absolute path
-%                        (e.g. results/synth-matlab) with problem9.mat + controllers.csv
-%     'results_id'       'lipschitz-margin-matlab'  -> results/<id>/
-%     'build_dir'        build/ (regenerable intermediates)
-%     'publish_dir'      results/<results_id>/ (paper deliverables)
+%     'max_controllers' - controller count ([] = all accepted)
+%     'FT'              - threshold F_T (default 0.999)
+%     'max_error'       - nominal error filter (default 1e-4)
+%     'eta'             - fidelity stopping band (default 1e-6)
+%     'do_sweep'        - fidelity-against-delta figures (default true)
+%     'root'            - repository root (default: detected)
+%     'controller_set'  - directory under data/controllers/ (default
+%                         'problem9_tf15_K32_quasi-newton')
+%     'controller_dir'  - directory with problem9.mat and controllers.csv
+%                         (default '' = data/controllers/<controller_set>)
+%     'results_id'      - results/<id>/ (default 'lipschitz-margin-matlab')
+%     'build_dir'       - intermediates (default build/)
+%     'publish_dir'     - published outputs (default results/<results_id>/)
+%
+%   Peer of scripts/run_lipschitz_margin_case_study.py.
 
-    % Choose the graphics toolkit before any figure exists.
+    % Select the graphics toolkit before any figure.
     qrobustness.compat.setup_graphics();
 
     p = inputParser;
@@ -135,9 +139,9 @@ function run_lipschitz_margin_case_study(varargin)
                 problem.H0, problem.H1, problem.H2, c.u1, c.u2, tag);
             zeta = qrobustness.differential_sensitivity(H_list, dH, dt, problem.Uf, 32);
 
-            R.(tag).M(n) = a.M;
-            R.(tag).M_minus(n) = a.M_minus;
-            R.(tag).M_plus(n) = a.M_plus;
+            R.(tag).M(n) = margin.M;
+            R.(tag).M_minus(n) = margin.M_minus;
+            R.(tag).M_plus(n) = margin.M_plus;
             R.(tag).zeta(n) = zeta;
             R.(tag).L(n) = L;
             R.(tag).fid(n) = c.fid;
@@ -145,7 +149,7 @@ function run_lipschitz_margin_case_study(varargin)
             R.(tag).converged(n, :) = [margin.converged_minus, margin.converged_plus];
 
             if opt.do_sweep
-                span = 1.05 * max(a.M_minus, a.M_plus);
+                span = 1.05 * max(margin.M_minus, margin.M_plus);
                 if span <= 0
                     span = 1e-3;
                 end
@@ -217,30 +221,27 @@ function run_lipschitz_margin_case_study(varargin)
 end
 
 function write_focal_tests(T, path)
-    % Cross-check, not a paper claim: Table I is reported descriptively.
-    % Kendall's tau_b confirms the reading does not depend on the choice of
-    % rank statistic, with a Holm correction across the family of three so
-    % the multiplicity is fixed in advance.
+    % Kendall tau_b of M_j against |zeta_j|, Holm correction across three structures.
     n = numel(T.M_H0);
     taus = zeros(1, 3);
     pvals = zeros(1, 3);
     for j = 0:2
         M = T.(sprintf('M_H%d', j));
         Z = abs(T.(sprintf('zeta_H%d', j)));
-        [taus(j+1), pvals(j+1)] = qrobustness.compat.kendall_tau_b(M, Z);
+        [taus(j + 1), pvals(j + 1)] = qrobustness.compat.kendall_tau_b(M, Z);
     end
     padj = holm(pvals);
     fid = fopen(path, 'w');
     fprintf(fid, 'comparison,n,kendall_tau_b,kendall_p_two_sided,kendall_p_holm\n');
     for j = 0:2
         fprintf(fid, 'M_H%d_vs_abs_zeta_H%d,%d,%.6f,%.6e,%.6e\n', ...
-            j, j, n, taus(j+1), pvals(j+1), padj(j+1));
+            j, j, n, taus(j + 1), pvals(j + 1), padj(j + 1));
     end
     fclose(fid);
 end
 
 function adj = holm(pvals)
-    % Holm-Bonferroni step-down adjusted p-values (monotone, capped at 1).
+    % Holm-Bonferroni step-down p-values (monotone, capped at 1).
     m = numel(pvals);
     [~, order] = sort(pvals);
     adj = zeros(1, m);
@@ -253,9 +254,7 @@ function adj = holm(pvals)
 end
 
 function write_correlations(T, path)
-    % Sensitivities enter as |zeta|: min(M-, M+) is invariant under reversal
-    % of the parameter coordinate while zeta changes sign (see
-    % write_correlation_tex).
+    % Sensitivities enter as |zeta|; see write_correlation_tex.
     vars = {'err', 'M_H0', 'M_H1', 'M_H2', 'zeta_H0', 'zeta_H1', 'zeta_H2'};
     names = {'err', 'M_H0', 'M_H1', 'M_H2', 'abs_zeta_H0', 'abs_zeta_H1', 'abs_zeta_H2'};
     X = qrobustness.compat.margins_matrix(T, vars);
@@ -279,7 +278,6 @@ function write_correlations(T, path)
     end
     fclose(fid);
 end
-
 
 % SPDX-FileCopyrightText: (C) 2026 F. C. Langbein <frank@langbein.org>
 % SPDX-FileCopyrightText: (C) 2026 S. P. O'Neil <sean.oneil@westpoint.edu>

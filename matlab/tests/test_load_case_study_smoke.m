@@ -1,4 +1,6 @@
 function test_load_case_study_smoke()
+%TEST_LOAD_CASE_STUDY_SMOKE Shipped controllers load with expected dimensions;
+%   fidelities match propagation. Peer of Python test_load_case_study_smoke.
     this_dir = fileparts(mfilename('fullpath'));
     root_dir = fileparts(fileparts(this_dir));
     CTRL = fullfile(root_dir, 'data', 'controllers', 'problem9_tf15_K32_quasi-newton');

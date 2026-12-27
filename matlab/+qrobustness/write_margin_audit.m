@@ -21,7 +21,7 @@ function write_margin_audit(rows, out, FT, k_max, margin_tol)
     exponent = floor(log10(width));
     mantissa = ceil(width / 10^exponent * 10) / 10;
     names = {'Cases', 'Rays', 'KMax', 'GuardRays', 'EtaBandRays', 'BracketedRays'};
-    values = [numel(rows), 2*numel(rows), k_max, ...
+    values = [numel(rows), 2 * numel(rows), k_max, ...
         sum([rows.safeguard_minus]) + sum([rows.safeguard_plus]), ...
         sum(strcmp({rows.status_minus}, 'eta_band')) + sum(strcmp({rows.status_plus}, 'eta_band')), ...
         sum(strcmp({rows.reason_minus}, 'bracketed')) + sum(strcmp({rows.reason_plus}, 'bracketed'))];
@@ -42,7 +42,7 @@ function write_margin_audit(rows, out, FT, k_max, margin_tol)
     spread_names = {'DriftSpread', 'ControlOneSpread', 'ControlTwoSpread'};
     for j = 1:3
         data = [rows(strcmp({rows.structure}, structures{j})).M];
-        fprintf(fid, '\\newcommand{\\QRMAudit%s}{%.1f}\n', spread_names{j}, max(data)/min(data));
+        fprintf(fid, '\\newcommand{\\QRMAudit%s}{%.1f}\n', spread_names{j}, max(data) / min(data));
     end
     fprintf(fid, '\\newcommand{\\QRMAuditRelativeWidth}{%.1f\\times10^{%d}}\n', mantissa, exponent);
     [coefficient, power] = strtok(sprintf('%.0e', margin_tol), 'e');

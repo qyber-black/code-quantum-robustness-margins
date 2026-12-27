@@ -1,5 +1,5 @@
 function test_margin_refinement()
-%TEST_MARGIN_REFINEMENT Safe islands must not enlarge the nominal component.
+%TEST_MARGIN_REFINEMENT Safe islands do not enlarge the nominal component.
     knots = [0 1.01 1.02 3 4.1];
     values = [1 0.798 1 1 0.78];
     calls = 0;
@@ -18,10 +18,12 @@ function test_margin_refinement()
     assert(basic.n_evals_refinement == 0);
     assert(basic.n_evals == basic.n_evals_continuation);
     assert(basic.M == min(abs(r.mu_minus), abs(r.mu_plus)));
+
     function value = counted_fidelity(mu)
         calls = calls + 1;
         value = interp1(knots, values, min(abs(mu), 4.1), 'linear');
     end
+
 end
 
 % SPDX-FileCopyrightText: (C) 2026 F. C. Langbein <frank@langbein.org>

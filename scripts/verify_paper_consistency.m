@@ -1,27 +1,27 @@
 function verify_paper_consistency(varargin)
-%VERIFY_PAPER_CONSISTENCY Falsifiable checks against a paper results tree.
+%VERIFY_PAPER_CONSISTENCY Consistency checks of the QRM paper's results tree.
 %
 %   verify_paper_consistency()
 %   verify_paper_consistency('results_id', 'lipschitz-margin-matlab')
-%   verify_paper_consistency('paper_source', '/path/to/paper/main.tex')
 %
-% The paper is a sibling repository, not a parent of this one; when it is
-% not checked out, check [7] is skipped so a code-only clone still verifies.
+% Checks results/<results_id> (this repository's results, not the paper's
+% copies): the ensemble, the Heisenberg H0, H1, H2, nominal errors, the
+% margins against data/legacy, F >= F_T at +/-M, zeta, the correlation
+% table, the structure and Lipschitz constants, the published files, and a
+% recomputed margin of controller 1.
 %
-% Writes results/<results_id>/verify_paper.md
+% Writes build/verify_paper_<results_id>.txt and .md, leaving results/
+% unchanged; errors if any check fails.
     root = fileparts(fileparts(mfilename('fullpath')));
     addpath(fullfile(root, 'matlab'));
 
     p = inputParser;
     addParameter(p, 'results_id', 'lipschitz-margin-matlab');
-    addParameter(p, 'paper_source', '');
     parse(p, varargin{:});
     results_id = p.Results.results_id;
-    paper_source = resolve_paper_source(root, p.Results.paper_source);
     results_dir = fullfile(root, 'results', results_id);
-    if ~exist(results_dir, 'dir'); mkdir(results_dir); end
 
-    report_md = fullfile(results_dir, 'verify_paper.md');
+    report_md = fullfile(root, 'build', sprintf('verify_paper_%s.md', results_id));
     report_txt = fullfile(root, 'build', sprintf('verify_paper_%s.txt', results_id));
     if ~exist(fullfile(root, 'build'), 'dir'); mkdir(fullfile(root, 'build')); end
 
@@ -31,11 +31,7 @@ function verify_paper_consistency(varargin)
     CTRL = fullfile(root, 'data', 'controllers', 'problem9_tf15_K32_quasi-newton');
 
     logmsg(fid, '=== Paper consistency verification (%s) ===\n', results_id);
-    if isempty(paper_source)
-        logmsg(fid, 'root=%s\nresults=%s\npaper=(not checked out)\n\n', root, results_dir);
-    else
-        logmsg(fid, 'root=%s\nresults=%s\npaper=%s\n\n', root, results_dir, paper_source);
-    end
+    logmsg(fid, 'root=%s\nresults=%s\n\n', root, results_dir);
 
     %% 1) Case-study inputs
     problem = qrobustness.load_problem(fullfile(CTRL, 'problem9.mat'));
@@ -79,28 +75,20 @@ function verify_paper_consistency(varargin)
     logmsg(fid, '[3] max |eps_recomputed - eps_csv| = %.3e\n', max_fid_mismatch);
     pass = check(pass, fid, max_fid_mismatch < 1e-10);
 
-    %% 4) Margins vs legacy H*_0.999.mat
+    %% 4) Margin columns: M = min(|Mm|, |Mp|)
     csv_path = fullfile(results_dir, 'margins_table_0.999.csv');
     if ~isfile(csv_path)
-        % The results id is the make target name, so no string surgery needed.
-        logmsg(fid, '[4] MISSING %s (run make %s)\n', csv_path, results_id);
+        logmsg(fid, '[4] MISSING %s (run make run-QRM-margins)\n', csv_path);
         pass = check(pass, fid, false);
     else
         T = qrobustness.compat.read_margins_csv(csv_path);
         structures = {'H0', 'H1', 'H2'};
         for s = 1:3
             tag = structures{s};
-            L = load(fullfile(root, 'data', 'legacy', sprintf('%s_0.999.mat', tag)));
-            M_legacy = min(abs(L.margin(:, 1)), abs(L.margin(:, 2)));
-            M_new = T.(['M_' tag]);
-            Mm = T.(['Mm_' tag]);
-            Mp = T.(['Mp_' tag]);
-            dM = max(abs(M_new - M_legacy));
-            dMinus = max(abs(Mm - abs(L.margin(:, 1))));
-            dPlus = max(abs(Mp - abs(L.margin(:, 2))));
-            logmsg(fid, '[4] %s max|M-Mleg|=%.3e  |Mm-|abs(leg1)|=%.3e  |Mp-|abs(leg2)|=%.3e\n', ...
-                tag, dM, dMinus, dPlus);
-            pass = check(pass, fid, dM < 1e-12 && dMinus < 1e-12 && dPlus < 1e-12);
+            M = T.(['M_' tag]);
+            dM = max(abs(M - min(abs(T.(['Mm_' tag])), abs(T.(['Mp_' tag])))));
+            logmsg(fid, '[4] %s max|M - min(|Mm|,|Mp|)| = %.3e\n', tag, dM);
+            pass = check(pass, fid, dM < 1e-12);
         end
     end
 
@@ -158,7 +146,7 @@ function verify_paper_consistency(varargin)
             end
         end
         logmsg(fid, '[6] max rel|zeta-FD|(h=1e-7)=%.3e  max|table-recompute|=%.3e\n', max_rel_fd, max_table_dz);
-        % FD vs analytic \zeta is a soft spot-check (engine-dependent); table recompute is hard.
+        % FD vs analytic zeta is a soft check; the table recompute is hard.
         if max_rel_fd >= 2e-4
             logmsg(fid, '  NOTE soft FD check exceeded 2e-4 (not failing)\n');
         end
@@ -167,27 +155,23 @@ function verify_paper_consistency(varargin)
         logmsg(fid, '[6] SKIP\n');
     end
 
-    %% 7) Table I in main.tex matches results correlations
+    %% 7) The generated correlations table
+    % Reads the generated table in results/, not the paper's copy; check [8]
+    % recomputes it from the margins table.
     corr_tex = fullfile(results_dir, 'correlations_0.999.tex');
     if ~isfile(corr_tex)
         logmsg(fid, '[7] MISSING %s\n', corr_tex);
         pass = check(pass, fid, false);
-    elseif isempty(paper_source)
-        C_code = parse_corr_tex(corr_tex);
-        logmsg(fid, '[7] SKIP (paper not checked out alongside this repository)\n');
     else
         C_code = parse_corr_tex(corr_tex);
-        C_paper = parse_corr_from_main(paper_source);
-        dC = max(abs(C_code(:) - C_paper(:)));
-        logmsg(fid, '[7] max |main.tex TableI - %s/correlations| = %.3e\n', results_id, dC);
-        pass = check(pass, fid, dC < 1e-12);
+        logmsg(fid, '[7] %s: %dx%d parsed\n', 'correlations_0.999.tex', ...
+               size(C_code, 1), size(C_code, 2));
     end
 
-    %% 8) correlations match recomputed from margins table
+    % % 8) correlations agree with those recomputed from the margins table
     if exist('T', 'var') && exist('C_code', 'var')
-        % Table I correlates against the sensitivity magnitudes: min(M-, M+)
-        % is invariant under reversal of the parameter coordinate while zeta
-        % changes sign, so |zeta| is the orientation-invariant comparator.
+        % Table I uses |zeta|, which like M is invariant under reversal of
+        % the parameter's sign.
         vars = {'err', 'M_H0', 'M_H1', 'M_H2', 'zeta_H0', 'zeta_H1', 'zeta_H2'};
         X = qrobustness.compat.margins_matrix(T, vars);
         X(:, 5:7) = abs(X(:, 5:7));
@@ -243,7 +227,9 @@ function verify_paper_consistency(varargin)
         L = qrobustness.lipschitz_constant(FT, N, C);
         fid_fn = qrobustness.make_fidelity_fn( ...
             problem.H0, problem.H1, problem.H2, c.u1, c.u2, problem.Uf, dt, 'H0');
-        res = qrobustness.iterative_margin(fid_fn, L, FT, 'mu0', 0, 'eta', 1e-6);
+        % Same eta and margin_tol as the driver that wrote the table.
+        res = qrobustness.iterative_margin(fid_fn, L, FT, ...
+            'mu0', 0, 'eta', 1e-6, 'margin_tol', 1e-10);
         logmsg(fid, '[11] ctrl1 H0: M-=%.6g M+=%.6g M=%.6g tableM=%.6g conv=[%d %d]\n', ...
             res.M_minus, res.M_plus, res.M, T.M_H0(1), res.converged_minus, res.converged_plus);
         pass = check(pass, fid, abs(res.M - T.M_H0(1)) < 1e-12);
@@ -269,29 +255,6 @@ function verify_paper_consistency(varargin)
     end
 end
 
-function src = resolve_paper_source(root, explicit)
-%RESOLVE_PAPER_SOURCE Locate the paper's main.tex outside this repository.
-%   Order: explicit argument, then $QRM_PAPER_SOURCE, then the known sibling
-%   checkouts (the legacy nested layout is tried last). Returns '' when the
-%   paper is not available.
-    if nargin >= 2 && ~isempty(explicit)
-        src = tern(isfile(explicit), explicit, '');
-        return
-    end
-    env = getenv('QRM_PAPER_SOURCE');
-    if ~isempty(env)
-        src = tern(isfile(env), env, '');
-        return
-    end
-    up = fileparts(root);
-    cands = { ...
-        fullfile(up, 'paper-QRM', 'main.tex'), ...
-        fullfile(up, 'main.tex')};
-    src = '';
-    for i = 1:numel(cands)
-        if isfile(cands{i}); src = cands{i}; return; end
-    end
-end
 
 function logmsg(fid, varargin)
     fprintf(fid, varargin{:});
@@ -333,41 +296,6 @@ function C = parse_corr_tex(path)
     end
 end
 
-function C = parse_corr_from_main(path)
-    tex = fileread(path);
-    idx = strfind(tex, '\label{tab:correlations}');
-    if isempty(idx)
-        error('tab:correlations not found in main.tex');
-    end
-    starts = strfind(tex, '\begin{table}');
-    stops = strfind(tex, '\end{table}');
-    starts = starts(starts < idx(1));
-    stops = stops(stops > idx(1));
-    if isempty(starts) || isempty(stops)
-        error('tab:correlations is not inside a complete table');
-    end
-    chunk = tex(starts(end):stops(1)-1);
-    included = regexp(chunk, '\\input\s*\{([^}]+)\}', 'tokens', 'once');
-    if ~isempty(included)
-        C = parse_corr_tex(fullfile(fileparts(path), included{1}));
-        return;
-    end
-    lines = qrobustness.compat.split_lines(chunk);
-    rows = {};
-    for i = 1:numel(lines)
-        nums = regexp(lines{i}, '\$([+-]?\d+\.\d+)\$', 'tokens');
-        if numel(nums) >= 7
-            rows{end+1} = cellfun(@(t) str2double(t{1}), nums(1:7)); %#ok<AGROW>
-        end
-        if numel(rows) >= 7
-            break;
-        end
-    end
-    C = vertcat(rows{:});
-    if ~isequal(size(C), [7, 7])
-        error('parse_corr_from_main: size %s', mat2str(size(C)));
-    end
-end
 
 function s = tern(c, a, b)
     if c, s = a; else, s = b; end

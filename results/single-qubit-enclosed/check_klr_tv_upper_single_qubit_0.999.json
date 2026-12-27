@@ -1,0 +1,119 @@
+{
+ "amplitude": {
+  "conservative_above_1": 1,
+  "float_over_enclosed_hi": {
+   "max": 1.000000000000002,
+   "median": 1.000000000000002,
+   "min": 1.000000000000002,
+   "n": 1
+  },
+  "n": 1,
+  "optimistic_above_1": 1,
+  "ratio_conservative": {
+   "max": 1.0441764992227465,
+   "median": 1.0441764992227465,
+   "min": 1.0441764992227465,
+   "n": 1
+  },
+  "ratio_optimistic": {
+   "max": 1.0441764992227465,
+   "median": 1.0441764992227465,
+   "min": 1.0441764992227465,
+   "n": 1
+  },
+  "width_hi_over_lo": {
+   "max": 1.0,
+   "median": 1.0,
+   "min": 1.0,
+   "n": 1
+  }
+ },
+ "amplitude_wc": {
+  "conservative_above_1": 1,
+  "float_over_enclosed_hi": {
+   "max": 1.000000000000002,
+   "median": 1.000000000000002,
+   "min": 1.000000000000002,
+   "n": 1
+  },
+  "n": 1,
+  "optimistic_above_1": 1,
+  "ratio_conservative": {
+   "max": 1.0441764992227465,
+   "median": 1.0441764992227465,
+   "min": 1.0441764992227465,
+   "n": 1
+  },
+  "ratio_optimistic": {
+   "max": 1.0441764992227467,
+   "median": 1.0441764992227467,
+   "min": 1.0441764992227467,
+   "n": 1
+  },
+  "width_hi_over_lo": {
+   "max": 1.0,
+   "median": 1.0,
+   "min": 1.0,
+   "n": 1
+  }
+ },
+ "detuning": {
+  "conservative_above_1": 0,
+  "float_over_enclosed_hi": {
+   "max": 1.0000000000000013,
+   "median": 1.0000000000000013,
+   "min": 1.0000000000000013,
+   "n": 1
+  },
+  "n": 1,
+  "optimistic_above_1": 0,
+  "ratio_conservative": {
+   "max": 0.678381257943134,
+   "median": 0.678381257943134,
+   "min": 0.678381257943134,
+   "n": 1
+  },
+  "ratio_optimistic": {
+   "max": 0.678497601997896,
+   "median": 0.678497601997896,
+   "min": 0.678497601997896,
+   "n": 1
+  },
+  "width_hi_over_lo": {
+   "max": 1.0001715024603048,
+   "median": 1.0001715024603048,
+   "min": 1.0001715024603048,
+   "n": 1
+  }
+ },
+ "detuning_wc": {
+  "conservative_above_1": 0,
+  "float_over_enclosed_hi": {
+   "max": 1.0000000000000013,
+   "median": 1.0000000000000013,
+   "min": 1.0000000000000013,
+   "n": 1
+  },
+  "n": 1,
+  "optimistic_above_1": 0,
+  "ratio_conservative": {
+   "max": 0.678381257943134,
+   "median": 0.678381257943134,
+   "min": 0.678381257943134,
+   "n": 1
+  },
+  "ratio_optimistic": {
+   "max": 0.678497601997896,
+   "median": 0.678497601997896,
+   "min": 0.678497601997896,
+   "n": 1
+  },
+  "width_hi_over_lo": {
+   "max": 1.0001715024603048,
+   "median": 1.0001715024603048,
+   "min": 1.0001715024603048,
+   "n": 1
+  }
+ },
+ "float_above_enclosed": 4
+}

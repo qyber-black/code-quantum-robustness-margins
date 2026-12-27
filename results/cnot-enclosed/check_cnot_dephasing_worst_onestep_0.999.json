@@ -1,0 +1,18 @@
+{
+ "sdp_max_shift": null,
+ "threshold": "F_wcch >= F_T^2, F_T = 999/1000",
+ "worst_vs_process": {
+  "Mwc_hi_over_M_hi": null,
+  "Mwc_hi_over_Mwc_lo": null,
+  "Mwc_over_M": null,
+  "Mwc_over_r0wc": null,
+  "no_certificate": 0,
+  "r0wc_over_r0": {
+   "max": 0.9999999999306716,
+   "median": 0.9999999994593687,
+   "min": 0.9999999961197706,
+   "n": 50
+  },
+  "rows": 50
+ }
+}

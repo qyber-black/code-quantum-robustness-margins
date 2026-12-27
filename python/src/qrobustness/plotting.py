@@ -5,9 +5,11 @@
 # SPDX-FileCopyrightText: (C) 2026 E. A. Jonckheere <jonckhee@usc.edu>
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Paper-style plotting helpers for the Python manuscript figures.
+"""Helpers for margin figures, matching the MATLAB plot_* functions.
 
-Decade axes use log10-transformed values on linear axes (not matplotlib log scales).
+A decade axis plots log10-transformed values on a linear axis, not a
+matplotlib log scale. Figures omit the matplotlib version stamp so the
+bytes remain reproducible.
 """
 
 from __future__ import annotations
@@ -19,13 +21,13 @@ import numpy as np
 
 PathLike = Union[str, Path]
 
-# Structure colours shared by the Python manuscript figures.
+# Marker colours matching the MATLAB figures
 COLOR_ERR = (0.066, 0.443, 0.745)
 COLOR_H0 = (0.0, 0.447, 0.698)
 COLOR_H1 = (0.0, 0.620, 0.451)
 COLOR_H2 = (0.835, 0.369, 0.0)
 
-# ColorOrder from the manuscript H*_all.fig exports
+# Line colour order matching the MATLAB figures
 MATLAB_COLOR_ORDER = [
     (0.0660, 0.4430, 0.7450),
     (0.8660, 0.3290, 0.0000),
@@ -49,8 +51,13 @@ def _require_matplotlib():
     return plt, FixedLocator, FuncFormatter
 
 
+# Omit the matplotlib version from PNG metadata so figures are byte-reproducible.
+PNG_METADATA = {"Software": None}
+
+
 def apply_plot_style(fig) -> None:
-    """Force light theme suitable for manuscript figures."""
+    """Apply a white background, black axes and a light grid to every axis
+    of ``fig``."""
     fig.patch.set_facecolor("white")
     for ax in fig.axes:
         ax.set_facecolor("white")
@@ -65,7 +72,19 @@ def apply_plot_style(fig) -> None:
 
 
 def log10_axis(ax, which: str, raw_lim: Sequence[float], *, minor: bool = True) -> None:
-    """Configure a linear axis whose data are already log10-transformed."""
+    """Label a linear axis holding log10-transformed data with decade ticks.
+
+    Parameters
+    ----------
+    ax : matplotlib Axes
+        Axes to modify.
+    which : str
+        ``'x'`` or ``'y'``.
+    raw_lim : (float, float)
+        Axis limits in untransformed (positive) units.
+    minor : bool
+        If True, add minor ticks at 2..9 times each decade.
+    """
     _, FixedLocator, FuncFormatter = _require_matplotlib()
     which = which.lower()
     lo = int(np.floor(np.log10(raw_lim[0])))
@@ -102,6 +121,20 @@ def log10_axis(ax, which: str, raw_lim: Sequence[float], *, minor: bool = True) 
         raise ValueError("which must be 'x' or 'y'")
 
 
+def _span_limits(values: Sequence[float], default: Tuple[float, float]) -> list:
+    """Keep ``default`` when every positive value lies inside it; widen otherwise."""
+    lo, hi = default
+    arr = np.asarray(list(values), dtype=float).ravel()
+    arr = arr[np.isfinite(arr) & (arr > 0)]
+    if arr.size == 0:
+        return [lo, hi]
+    vmin = float(np.min(arr))
+    vmax = float(np.max(arr))
+    if vmin >= lo and vmax <= hi:
+        return [lo, hi]
+    return [min(lo, vmin), max(hi, vmax)]
+
+
 def plot_margins_vs_index(
     err: Sequence[float],
     M0: Sequence[float],
@@ -110,12 +143,32 @@ def plot_margins_vs_index(
     *,
     out_path: Optional[PathLike] = None,
     dpi: int = 300,
+    ylim: Optional[Tuple[float, float]] = None,
 ):
-    """Margins and nominal error in aligned panels, sorted by epsilon_0."""
+    """Plot margins for three structures and the nominal error against
+    controller index.
+
+    Parameters
+    ----------
+    err : (n,) array
+        Nominal errors eps_0 = 1 - F_0; controllers are sorted by it.
+    M0, M1, M2 : (n,) arrays
+        Margins M for the three structures.
+    out_path : path, optional
+        If given, the figure is saved there.
+    dpi : int
+        Resolution for saving.
+    ylim : (float, float), optional
+        Margin-panel y limits; default follows the margin data.
+
+    Returns
+    -------
+    matplotlib Figure
+    """
     plt, _, FuncFormatter = _require_matplotlib()
     err = np.asarray(err, dtype=float).ravel()
     ord_ = np.argsort(err)
-    # Clamp for log10: near-perfect fidelity can yield eps<=0 from roundoff.
+    # Clamp for log10: roundoff can give eps_0 <= 0.
     floor_pos = np.finfo(float).tiny
     err_s = np.maximum(err[ord_], floor_pos)
     m0 = np.maximum(np.asarray(M0, dtype=float).ravel()[ord_], floor_pos)
@@ -183,6 +236,8 @@ def plot_margins_vs_index(
     ax.set_yticks(np.log10(ticks))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{10.0**value:.3g}"))
     log10_axis(ax_err, "y", [float(err_s.min()) * 0.8, float(err_s.max()) * 1.2])
+    if ylim is not None:
+        ax.set_ylim(np.log10(ylim))
     ax.set_xlim(1, err_s.size)
     ax_err.set_xlabel("Controller index (increasing nominal error)")
     ax.set_ylabel("Robustness margin")
@@ -199,7 +254,13 @@ def plot_margins_vs_index(
     apply_plot_style(fig)
     fig.tight_layout()
     if out_path is not None:
-        fig.savefig(out_path, dpi=dpi, facecolor="white", bbox_inches="tight")
+        fig.savefig(
+            out_path,
+            dpi=dpi,
+            facecolor="white",
+            bbox_inches="tight",
+            metadata=PNG_METADATA,
+        )
     return fig
 
 
@@ -214,7 +275,24 @@ def plot_margins_vs_sensitivity(
     out_path: Optional[PathLike] = None,
     dpi: int = 300,
 ):
-    """M vs |zeta|, with H1/H2 above H0; x is log10(|zeta|)."""
+    """Plot margins M against differential sensitivity |zeta| in two panels.
+
+    Parameters
+    ----------
+    abs_z0, abs_z1, abs_z2 : (n,) arrays
+        |zeta| for the three structures.
+    M0, M1, M2 : (n,) arrays
+        Margins M for the three structures.
+    out_path : path, optional
+        If given, the figure is saved there.
+    dpi : int
+        Resolution for saving.
+
+    Returns
+    -------
+    matplotlib Figure
+        Top panel: structures 1 and 2; bottom panel: structure 0.
+    """
     plt, _, _ = _require_matplotlib()
     z0 = np.maximum(np.asarray(abs_z0, dtype=float).ravel(), np.finfo(float).tiny)
     z1 = np.maximum(np.asarray(abs_z1, dtype=float).ravel(), np.finfo(float).tiny)
@@ -240,7 +318,6 @@ def plot_margins_vs_sensitivity(
     ax1.legend(loc="lower left")
     log10_axis(ax1, "x", [float(z0.min()) * 0.8, float(z0.max()) * 1.2])
     ax1.tick_params(labelsize=12)
-    # Match MATLAB-style scientific offset on the H0 panel
     ax1.ticklabel_format(axis="y", style="sci", scilimits=(-3, -3))
 
     ax2.plot(
@@ -273,7 +350,13 @@ def plot_margins_vs_sensitivity(
     apply_plot_style(fig)
     fig.tight_layout()
     if out_path is not None:
-        fig.savefig(out_path, dpi=dpi, facecolor="white", bbox_inches="tight")
+        fig.savefig(
+            out_path,
+            dpi=dpi,
+            facecolor="white",
+            bbox_inches="tight",
+            metadata=PNG_METADATA,
+        )
     return fig
 
 
@@ -288,12 +371,40 @@ def plot_fidelity_error_sweeps(
     num_xticks: int = 5,
     out_path: Optional[PathLike] = None,
     dpi: int = 300,
+    ylim: Optional[Tuple[float, float]] = None,
 ):
-    """Fidelity-error sweeps with a controller colour cycle and black threshold."""
+    """Plot fidelity-error curves against perturbation strength with the
+    1 - F_T line.
+
+    Parameters
+    ----------
+    X_list, Y_list : sequences of arrays
+        Per-controller perturbation values and fidelity errors; equal lengths.
+    FT : float
+        Fidelity threshold F_T.
+    xlabel : str
+        x-axis label.
+    xlim : (float, float), optional
+        x limits; default symmetric about 0 over the data.
+    font_size, num_xticks : int
+        Label font size and number of x ticks.
+    out_path : path, optional
+        If given, the figure is saved there.
+    dpi : int
+        Resolution for saving.
+
+    ylim : (float, float), optional
+        y limits. Default [1e-7, 1.2e-3] kept if data and threshold line
+        fit; widened if a point falls outside.
+
+    Returns
+    -------
+    matplotlib Figure
+    """
     plt, _, _ = _require_matplotlib()
     fig, ax = plt.subplots(figsize=(4.0, 3.0), dpi=96)
     xmax = 0.0
-    for i, (x, y) in enumerate(zip(X_list, Y_list)):
+    for i, (x, y) in enumerate(zip(X_list, Y_list, strict=True)):
         x = np.asarray(x, dtype=float).ravel()
         y = np.maximum(np.asarray(y, dtype=float).ravel(), np.finfo(float).tiny)
         color = MATLAB_COLOR_ORDER[i % len(MATLAB_COLOR_ORDER)]
@@ -308,7 +419,14 @@ def plot_fidelity_error_sweeps(
         ax.set_xlim(xlim)
     xlo, xhi = ax.get_xlim()
     ax.set_xticks(np.linspace(xlo, xhi, num_xticks))
-    log10_axis(ax, "y", [1e-7, 1.2e-3])
+    ys = [thr]
+    for y in Y_list:
+        ys.extend(np.asarray(y, dtype=float).ravel().tolist())
+    log10_axis(
+        ax,
+        "y",
+        list(ylim) if ylim is not None else _span_limits(ys, (1e-7, 1.2e-3)),
+    )
     ax.set_xlabel(xlabel)
     ax.set_ylabel("fidelity error")
     ax.tick_params(labelsize=font_size)
@@ -317,11 +435,31 @@ def plot_fidelity_error_sweeps(
     apply_plot_style(fig)
     fig.tight_layout()
     if out_path is not None:
-        fig.savefig(out_path, dpi=dpi, facecolor="white", bbox_inches="tight")
+        fig.savefig(
+            out_path,
+            dpi=dpi,
+            facecolor="white",
+            bbox_inches="tight",
+            metadata=PNG_METADATA,
+        )
     return fig
 
 
 def save_fig(fig, path: PathLike, *, dpi: int = 300) -> None:
+    """Save a figure with a white background and no version stamp,
+    creating parent dirs.
+
+    Parameters
+    ----------
+    fig : matplotlib Figure
+        Figure to save.
+    path : path
+        Output file.
+    dpi : int
+        Resolution.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=dpi, facecolor="white", bbox_inches="tight")
+    fig.savefig(
+        path, dpi=dpi, facecolor="white", bbox_inches="tight", metadata=PNG_METADATA
+    )

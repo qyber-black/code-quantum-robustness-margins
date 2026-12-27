@@ -1,9 +1,10 @@
 function [tau, pval] = kendall_tau_b(x, y)
 %KENDALL_TAU_B Kendall's tau_b and its two-sided asymptotic p-value.
-%   Hand-rolled rather than delegating to corr(...,'Type','Kendall') or the
-%   Octave statistics package, so MATLAB, Octave and the Python reference
-%   (scipy.stats.kendalltau, variant='b', method='asymptotic') agree bit for
-%   bit.  Ties are handled by the standard tau_b corrections.
+%   x, y - vectors of equal length
+%   tau  - tau_b, with tie corrections
+%   pval - two-sided asymptotic p-value
+%
+%   Matches scipy.stats.kendalltau(variant='b', method='asymptotic').
 
     x = x(:);
     y = y(:);
@@ -14,8 +15,8 @@ function [tau, pval] = kendall_tau_b(x, y)
 
     % Concordant minus discordant pairs.
     S = 0;
-    for i = 1:n-1
-        s = sign(x(i) - x(i+1:n)) .* sign(y(i) - y(i+1:n));
+    for i = 1:n - 1
+        s = sign(x(i) - x(i + 1:n)) .* sign(y(i) - y(i + 1:n));
         S = S + sum(s);
     end
 
@@ -27,21 +28,24 @@ function [tau, pval] = kendall_tau_b(x, y)
     if denom <= 0
         tau = NaN;
         pval = NaN;
-        return;
+        return
     end
     tau = S / denom;
 
     % Asymptotic variance of S with tie corrections.
     v0 = n * (n - 1) * (2 * n + 5);
+    % Tie cross-term 2*xtie*ytie/(n*(n-1)), as in SciPy.
     v = (v0 - t1c - t2c) / 18 ...
         + t1b * t2b / (9 * n * (n - 1) * (n - 2)) ...
-        + t1 * t2 / (2 * n * (n - 1));
+        + 2 * t1 * t2 / (n * (n - 1));
     z = S / sqrt(v);
     % Two-sided: 2*(1 - Phi(|z|)) = erfc(|z|/sqrt(2)).
     pval = erfc(abs(z) / sqrt(2));
 end
 
 function [t, tb, tc] = tie_terms(v)
+% Tie corrections for one ranking: counts that tau_b and tau_c
+%   subtract for groups of equal values.
     u = unique(v);
     t = 0; tb = 0; tc = 0;
     for i = 1:numel(u)

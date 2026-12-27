@@ -1,14 +1,17 @@
-function y = time_bandwidth(rates, delta)
-%TIME_BANDWIDTH T*Omega_bnd of their Eq. 29 at perturbation delta.
-%   Uses linearity of their Eq. 28 in delta:
-%     T*Omega_bnd(delta) = sqrt(a*delta^2 + b*|delta|),
-%     a = T^2*w_unc*w_dev,  b = 4*T*w_avg.
+function y = time_bandwidth(rates, delta, uncertainty)
+%TIME_BANDWIDTH T*Omega_bnd(delta) = sqrt(a delta^2 + b |delta|).
+%   rates       - from qrobustness.kosut.uncertainty_rates
+%   delta       - perturbation
+%   uncertainty - 'constant' (default) or 'trajectory'; see select_rates
+%   With a = T^2 w_unc w_dev and b = 4 T w_avg.
 %
-%   See also QROBUSTNESS.KOSUT.UNCERTAINTY_RATES.
+%   Peer of python/src/qrobustness/kosut.py:time_bandwidth.
 
+    if nargin < 3; uncertainty = 'constant'; end
+    [w_avg, w_dev] = qrobustness.kosut.select_rates(rates, uncertainty);
     d = abs(delta);
-    a = rates.T^2 * rates.w_unc * rates.w_dev;
-    b = 4 * rates.T * rates.w_avg;
+    a = rates.T^2 * rates.w_unc * w_dev;
+    b = 4 * rates.T * w_avg;
     y = sqrt(a .* d .* d + b .* d);
 end
 

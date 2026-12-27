@@ -1,66 +1,72 @@
-function rates = uncertainty_rates(H_list, dH_list, dt, n_quad, n_dev, dev_tol, n_dev_max, adaptive_dev, dev_samples_per_cycle)
-%UNCERTAINTY_RATES Uncertainty measures of their Eq. 28, per unit delta.
-%   rates = UNCERTAINTY_RATES(H_list, dH_list, dt) returns a struct with
-%   fields w_unc, w_avg, w_dev (their Omega_unc, Omega_avg, Omega_avg^dev at
-%   delta = 1) and T (the gate duration tau*dt), plus the error-control
-%   fields listed below.
+function rates = uncertainty_rates(H_list, dH_list, dt, n_quad, n_dev, dev_tol, n_dev_max, adaptive_dev, ...
+                                   dev_samples_per_cycle, centred, gram_pieces, dual_grid, shift, traj_lower)
+%UNCERTAINTY_RATES Per-unit uncertainty rates of the Kosut-Lidar-Rabitz bound.
+%   rates = qrobustness.kosut.uncertainty_rates(H_list, dH_list, dt, n_quad, n_dev,
+%           dev_tol, n_dev_max, adaptive_dev, dev_samples_per_cycle, centred,
+%           gram_pieces, dual_grid, shift, traj_lower)
 %
-%   H_list      : cell array of nominal per-interval Hamiltonians H^(k)
-%                 (e.g. qrobustness.perturbed_hamiltonians(..., 0))
-%   dH_list     : cell array of per-interval structures Hhat^(k)
-%                 (e.g. qrobustness.dH_structure(...)), H_unc^(k)=delta*Hhat^(k)
-%   n_quad      : accepted and unused; <Htil> is evaluated in closed form so
-%                 there is no quadrature to tune
-%   n_dev       : MINIMUM grid points per interval for the Omega_avg^dev
-%                 supremum; the actual seed grid is derived from the
-%                 interval bandwidth (see below)               (default 17)
-%   dev_tol     : relative tolerance for adaptive refinement   (default 1e-9)
-%   n_dev_max   : cap on the refined grid size per interval    (default 4097)
-%   adaptive_dev: false samples once without refining
-%   dev_samples_per_cycle : samples per Bohr cycle to seed with (default 16)
+%   H_list                - nominal interval Hamiltonians H^(k)
+%   dH_list               - structures \hat H^(k), H_unc^(k) = delta \hat H^(k)
+%   dt                    - interval length
+%   n_quad                - accepted and unused
+%   n_dev                 - minimum grid points per interval for the w_dev
+%                           supremum (default 17)
+%   dev_tol               - relative tolerance of grid refinement (default 1e-9)
+%   n_dev_max             - maximum grid points per interval (default 4097)
+%   adaptive_dev          - refine the grid (default true)
+%   dev_samples_per_cycle - seed samples per Bohr cycle (default 16)
+%   centred               - use Hhat^(k) - c_k I (centre_structures) and
+%                           bound trajectory Omega_avg by the smallest of
+%                           the triangle, Gram and (qubit) dual bounds
+%                           (default false: raw structure, triangle). A
+%                           scalar shift is a global phase, so the theorem
+%                           applies to the centred structure.
+%   gram_pieces           - pieces per interval of the Gram bound (default 8)
+%   dual_grid             - cube-face cell centres per coordinate of the
+%                           qubit dual grid (default 64)
+%   shift                 - [] (default) or constant d: structures (after
+%                           centring) become Hhat^(k) - d I, a global phase;
+%                           trajectory bounds as for centred. shift = 0
+%                           keeps the raw structure with those bounds.
+%                           w_dev is invariant under d. shifted_rates
+%                           chooses the margin-maximising d.
+%   traj_lower            - also lower bounds w_avg_traj_lo, w_dev_traj_lo
+%                           (trajectory_refined at this shift) for
+%                           margin_upper (default false)
 %
-%   Within interval k the nominal propagator is
-%   U_S(t_{k-1}+s) = expm(-1i*H^(k)*s) * P_{k-1}, so
-%   Htil = P_{k-1}' * expm(1i*H^(k)*s) * Hhat^(k) * expm(-1i*H^(k)*s) * P_{k-1}.
-%   Each H^(k) is diagonalised once and the conjugations are formed from its
-%   eigenbasis, avoiding repeated matrix exponentials.
+%   rates fields:
+%     w_unc, w_avg, w_dev   - Omega_unc, Omega_avg, Omega_avg^dev at delta = 1
+%     T                     - gate time tau*dt
+%     w_avg_traj, w_dev_traj - trajectory rates
+%     w_dev_certified       - rigorous upper bound on w_dev
+%     w_dev_bracket_lo, w_dev_bracket_hi - rigorous bracket on w_dev
+%     w_dev_refinement      - relative gain of polishing over plain sampling
+%     n_dev_used            - grid size at which refinement stopped
+%     dev_converged         - successive sweeps agreed to dev_tol
+%     dev_cycles_max        - most Bohr cycles in one interval
+%     dev_samples_per_cycle - samples per cycle achieved
+%     dev_resolved          - false when n_dev_max caps the grid; w_dev may
+%                             then be under-estimated
+%     centred               - rates of the centred structures
+%     w_avg_traj_tri        - triangle bound mean_k ||Hhat^(k)||_2
+%     w_avg_traj_gram       - Gram bound (centred only, otherwise NaN)
+%     w_avg_traj_dual, w_avg_traj_dual_lo - qubit dual-grid upper bound and
+%                             grid maximum (centred or shifted qubit only,
+%                             otherwise NaN)
+%     shift, shift_family   - constant shift (NaN when none) and base
+%                             ('const', 'mid' or '')
+%     w_avg_traj_lo, w_dev_traj_lo - traj_lower only (otherwise NaN): LOWER
+%                             bounds on Omega_avg and Omega_avg^dev of one
+%                             admissible sign pattern, so margin_upper is
+%                             an UPPER end of M^K_tv. w_avg_traj and
+%                             w_dev_traj remain the upper bounds behind
+%                             the lower end
+%     traj_vector, traj_pieces - unit vector of that pattern and pieces
+%                             per interval ([] and 0 without traj_lower)
 %
-%   ERROR CONTROL
-%     w_unc is exact: H_unc is piecewise constant, so the supremum over t is a
-%     maximum over intervals.
+%   w_dev is sampled, so it under-estimates the supremum.
 %
-%     w_avg is exact to roundoff: the time average is a closed-form divided
-%     difference (see TIME_AVERAGE_HTIL below), not a quadrature.
-%
-%     w_dev is a supremum of a smooth function of s and is the only
-%     approximated quantity.  Sampling can only under-estimate a supremum, and
-%     a smaller w_dev yields a larger margin, so the residual error is biased
-%     in the optimistic direction.  Htil(k,.) is a trigonometric polynomial
-%     whose frequencies are the Bohr frequencies lam_m - lam_n, so its
-%     bandwidth is known in closed form and the sampling density is derived
-%     from it; candidate maxima are then polished with fminbnd and the grid
-%     refined until two successive sweeps agree to dev_tol.
-%
-%     Returned diagnostics:
-%       w_dev_certified   rigorous upper bound from d(Htil)/ds = 1i*[H,Htil]
-%       w_dev_bracket_lo, w_dev_bracket_hi
-%                         rigorous bracket from isospectrality of unitary
-%                         conjugation, ||Htil(t)|| = ||Hhat^(k)||
-%       w_dev_refinement  relative gain of the polish over plain sampling
-%       n_dev_used        grid size at which refinement stopped
-%       dev_converged     whether successive sweeps agreed to dev_tol
-%       dev_cycles_max    Bohr cycles completed over one interval
-%       dev_samples_per_cycle
-%                         samples per cycle achieved
-%       dev_resolved      whether the requested samples-per-cycle was met on
-%                         every interval; false means n_dev_max capped the grid
-%                         before the bandwidth was resolved, and the supremum
-%                         may then be under-estimated
-%
-%     docs/time-bandwidth-bound.md gives the derivation and the measured
-%     accuracy.
-%
-%   See also QROBUSTNESS.KOSUT.MARGIN, QROBUSTNESS.KOSUT.TIME_BANDWIDTH.
+%   Peer of python/src/qrobustness/kosut.py:uncertainty_rates.
 
     if nargin < 4; n_quad = []; end  %#ok<NASGU> % accepted, unused
     if nargin < 5 || isempty(n_dev);        n_dev = 17;         end
@@ -68,6 +74,11 @@ function rates = uncertainty_rates(H_list, dH_list, dt, n_quad, n_dev, dev_tol, 
     if nargin < 7 || isempty(n_dev_max);    n_dev_max = 4097;   end
     if nargin < 8 || isempty(adaptive_dev); adaptive_dev = true; end
     if nargin < 9 || isempty(dev_samples_per_cycle); dev_samples_per_cycle = 16; end
+    if nargin < 10 || isempty(centred);     centred = false;    end
+    if nargin < 11 || isempty(gram_pieces); gram_pieces = 8;    end
+    if nargin < 12 || isempty(dual_grid);   dual_grid = 64;     end
+    if nargin < 13;                         shift = [];         end
+    if nargin < 14 || isempty(traj_lower);  traj_lower = false; end
 
     tau = numel(H_list);
     if tau == 0
@@ -83,8 +94,17 @@ function rates = uncertainty_rates(H_list, dH_list, dt, n_quad, n_dev, dev_tol, 
 
     N = size(H_list{1}, 1);
     T = tau * dt;
+    if centred
+        dH_list = qrobustness.kosut.centre_structures(dH_list);
+    end
+    if ~isempty(shift)
+        for k = 1:tau
+            dH_list{k} = dH_list{k} - shift * eye(N);
+        end
+    end
+    bounds = centred || ~isempty(shift);
 
-    % Per-interval eigendecomposition and left-accumulated propagator P_{k-1}.
+    % Interval eigendecomposition and left-accumulated propagator P_{k-1}.
     Vs = cell(1, tau);
     lams = cell(1, tau);
     Pref = cell(1, tau + 1);
@@ -99,13 +119,13 @@ function rates = uncertainty_rates(H_list, dH_list, dt, n_quad, n_dev, dev_tol, 
         Pref{k + 1} = Useg * Pref{k};
     end
 
-    % Omega_unc: H_unc is piecewise constant, so the sup is over intervals.
+    % Omega_unc: H_unc is piecewise constant, so the supremum is over intervals.
     w_unc = 0;
     for k = 1:tau
         w_unc = max(w_unc, norm(dH_list{k}, 2));
     end
 
-    % <Htil> = (1/T) sum_k int_0^dt Htil(k,s) ds, in closed form per interval.
+    % <Htil> = (1/T) sum_k int_0^dt Htil(k,s) ds, closed form per interval.
     acc = zeros(N);
     for k = 1:tau
         M = time_average_htil(Vs{k}, lams{k}, dH_list{k}, dt);
@@ -114,31 +134,16 @@ function rates = uncertainty_rates(H_list, dH_list, dt, n_quad, n_dev, dev_tol, 
     Havg = acc / T;
     w_avg = norm(Havg, 2);
 
-    % Omega_avg^dev = sup_t ||Htil(t) - <Htil>||: locate candidate maxima on a
-    % coarse grid, then polish each with fminbnd.  f is smooth in s, so the
-    % polished value is accurate to ~eps rather than to the grid spacing.
-    % Htil(k,s) = P' * expm(1i*H*s) * Hhat * expm(-1i*H*s) * P is a
-    % trigonometric polynomial in s whose frequencies are exactly the Bohr
-    % frequencies lam_m - lam_n of H^(k).  Its bandwidth is therefore known in
-    % closed form, and the sampling density needed to resolve it can be DERIVED
-    % rather than assumed: over an interval of length dt the fastest component
-    % completes cycles_k = range(lam_k)*dt/(2*pi) cycles.  Seeding each interval
-    % with dev_samples_per_cycle samples per cycle ensures the supremum search
-    % remains resolved for controllers with long intervals or wide spectra, for
-    % which a fixed grid would under-resolve without indication.
+    % Omega_avg^dev = sup_t ||Htil(t) - <Htil>||: grid maxima, polished
+    % with fminbnd. Seeded with dev_samples_per_cycle samples per Bohr
+    % cycle, cycles_k = range(lam_k)*dt/(2*pi).
     cycles = zeros(1, tau);
     n_seed = zeros(1, tau);
-    achieved = inf(1, tau);
     for k = 1:tau
         cycles(k) = (max(lams{k}) - min(lams{k})) * dt / (2 * pi);
-        n_seed(k) = min(max([round(n_dev), 3, ceil(dev_samples_per_cycle * cycles(k)) + 1]), n_dev_max);
-        if cycles(k) > 0
-            achieved(k) = (n_seed(k) - 1) / cycles(k);
-        end
+        % fix, not round: Python int(n_dev) truncates.
+        n_seed(k) = min(max([fix(n_dev), 3, ceil(dev_samples_per_cycle * cycles(k)) + 1]), n_dev_max);
     end
-    min_spc = min(achieved);
-    dev_resolved = (min_spc >= dev_samples_per_cycle);
-
     [w_dev_sampled, lipschitz_gap] = sweep(1, false, Vs, lams, dH_list, Pref, H_list, Havg, dt, tau, n_seed, n_dev_max);
 
     if ~adaptive_dev
@@ -157,7 +162,7 @@ function rates = uncertainty_rates(H_list, dH_list, dt, n_quad, n_dev, dev_tol, 
             w_dev = max(w_dev, w_next);
             if change <= dev_tol
                 dev_converged = true;
-                break;
+                break
             end
         end
         if w_dev > 0
@@ -167,9 +172,18 @@ function rates = uncertainty_rates(H_list, dH_list, dt, n_quad, n_dev, dev_tol, 
         end
     end
     n_used = min(scale * (max(n_seed) - 1) + 1, n_dev_max);
+    % Samples per cycle on the grid used, after n_dev_max.
+    samples_used = inf;
+    for k = 1:tau
+        n_final = min(scale * (n_seed(k) - 1) + 1, n_dev_max);
+        if cycles(k) > 0
+            samples_used = min(samples_used, (n_final - 1) / cycles(k));
+        end
+    end
+    dev_resolved = (samples_used >= dev_samples_per_cycle);
 
-    % Independent rigorous bracket from isospectrality of unitary conjugation:
-    % ||Htil(t)|| = ||Hhat^(k)|| exactly, so the deviation norm is bracketed.
+    % Rigorous bracket from isospectrality: ||Htil(t)|| = ||Hhat^(k)||,
+    % so the deviation norm remains bracketed.
     bracket_lo = 0;
     for k = 1:tau
         bracket_lo = max(bracket_lo, norm(dH_list{k}, 2) - w_avg);
@@ -177,7 +191,38 @@ function rates = uncertainty_rates(H_list, dH_list, dt, n_quad, n_dev, dev_tol, 
     bracket_lo = max(0, bracket_lo);
     bracket_hi = w_unc + w_avg;
 
+    % Trajectory rates for |delta(t)| <= 1: w_avg_traj = mean_k ||Hhat^(k)||
+    % (smallest available bound when centred), w_dev_traj = w_unc + w_avg_traj.
+    norms_dH = zeros(1, tau);
+    for k = 1:tau
+        norms_dH(k) = norm(dH_list{k}, 2);
+    end
+    w_avg_traj = mean(norms_dH);
+    w_tri = w_avg_traj;
+    w_gram = NaN;
+    w_dual = NaN;
+    w_dual_lo = NaN;
+    if bounds
+        w_gram = qrobustness.kosut.trajectory_gram_bound(H_list, dH_list, dt, gram_pieces);
+        w_avg_traj = min(w_avg_traj, w_gram);
+        if N == 2
+            [w_dual_lo, w_dual] = qrobustness.kosut.trajectory_dual_bound(H_list, dH_list, dt, dual_grid);
+            w_avg_traj = min(w_avg_traj, w_dual);
+        end
+    end
+
+    shift_value = NaN;
+    shift_family = '';
+    if centred
+        shift_family = 'mid';
+    elseif ~isempty(shift)
+        shift_family = 'const';
+    end
+    if ~isempty(shift)
+        shift_value = shift;
+    end
     rates = struct('w_unc', w_unc, 'w_avg', w_avg, 'w_dev', w_dev, 'T', T, ...
+        'w_avg_traj', w_avg_traj, 'w_dev_traj', w_unc + w_avg_traj, ...
         'w_dev_certified', w_dev_sampled + lipschitz_gap, ...
         'w_dev_refinement', refinement, ...
         'w_dev_bracket_lo', bracket_lo, ...
@@ -185,13 +230,33 @@ function rates = uncertainty_rates(H_list, dH_list, dt, n_quad, n_dev, dev_tol, 
         'n_dev_used', n_used, ...
         'dev_converged', dev_converged, ...
         'dev_cycles_max', max(cycles), ...
-        'dev_samples_per_cycle', min_spc * scale, ...
-        'dev_resolved', dev_resolved);
+        'dev_samples_per_cycle', samples_used, ...
+        'dev_resolved', dev_resolved, ...
+        'centred', logical(centred), ...
+        'shift', shift_value, ...
+        'shift_family', shift_family, ...
+        'w_avg_traj_tri', w_tri, ...
+        'w_avg_traj_gram', w_gram, ...
+        'w_avg_traj_dual', w_dual, ...
+        'w_avg_traj_dual_lo', w_dual_lo, ...
+        'w_avg_traj_lo', NaN, ...
+        'w_dev_traj_lo', NaN, ...
+        'traj_vector', [], ...
+        'traj_pieces', 0);
+    if traj_lower
+        [pc, v] = qrobustness.kosut.trajectory_refined(H_list, dH_list, dt, 0);
+        cand = qrobustness.kosut.trajectory_candidate(pc, 'sign', 0, v);
+        model = struct('T', pc.T, 'h', pc.h);
+        [rates.w_avg_traj_lo, rates.w_dev_traj_lo] = ...
+            qrobustness.kosut.trajectory_measures(model, cand, 0);
+        rates.traj_vector = v;
+        rates.traj_pieces = pc.q;
+    end
 end
 
 function [best, gap] = sweep(scale, polish, Vs, lams, dH_list, Pref, H_list, Havg, dt, tau, n_seed, n_dev_max)
-%SWEEP Best of grid (and optional Brent polish), plus the Lipschitz shortfall.
-%   scale multiplies each interval's bandwidth-derived seed grid.
+%SWEEP Grid maximum of the deviation (optionally polished) and Lipschitz shortfall gap.
+%   scale multiplies each interval's seed grid.
     best = 0;
     gap = 0;
     for k = 1:tau
@@ -203,9 +268,9 @@ function [best, gap] = sweep(scale, polish, Vs, lams, dH_list, Pref, H_list, Hav
         end
         local_best = max(vals);
 
-        % Rigorous shortfall of a sampled maximum: d(Htil)/ds = i[H,Htil], so
-        % ||d(Htil)/ds|| <= 2||H|| ||Hhat||, and f is Lipschitz in s with that
-        % constant.  On spacing h a sampled max falls short by <= L*h/2.
+        % Sampled-maximum shortfall: d(Htil)/ds = i[H,Htil], so
+        % ||d(Htil)/ds|| <= 2||H|| ||Hhat||. On spacing h the sampled
+        % max falls short by at most L*h/2.
         L_s = 2 * norm(H_list{k}, 2) * norm(dH_list{k}, 2);
         gap = max(gap, 0.5 * L_s * dt / (n_grid - 1));
 
@@ -213,14 +278,14 @@ function [best, gap] = sweep(scale, polish, Vs, lams, dH_list, Pref, H_list, Hav
         if polish
             opts = optimset('TolX', 1e-15);
             for i = 1:n_grid
-                interior = i > 1 && i < n_grid && vals(i) >= vals(i-1) && vals(i) >= vals(i+1);
+                interior = i > 1 && i < n_grid && vals(i) >= vals(i - 1) && vals(i) >= vals(i + 1);
                 if ~(interior || vals(i) >= local_best)
-                    continue;
+                    continue
                 end
-                a = grid(max(i-1, 1));
-                b = grid(min(i+1, n_grid));
+                a = grid(max(i - 1, 1));
+                b = grid(min(i + 1, n_grid));
                 if b <= a
-                    continue;
+                    continue
                 end
                 g = @(s) -fdev(s, Vs{k}, lams{k}, dH_list{k}, Pref{k}, Havg);
                 [~, fval] = fminbnd(g, a, b, opts);
@@ -232,16 +297,12 @@ function [best, gap] = sweep(scale, polish, Vs, lams, dH_list, Pref, H_list, Hav
 end
 
 function v = fdev(s, V, lam, dH, P, Havg)
+% ||Htil(s) - <Htil>||; its supremum over s is Omega_avg^dev.
     v = norm(htil(V, lam, dH, P, s) - Havg, 2);
 end
 
 function M = time_average_htil(V, lam, dH, dt)
-%TIME_AVERAGE_HTIL Exact int_0^dt expm(+1i*H*s) dH expm(-1i*H*s) ds.
-%   H is constant on the interval, so in its eigenbasis the integral is a
-%   divided difference: the (m,n) entry picks up
-%   int_0^dt exp(1i*s*(lam_m-lam_n)) ds = dt*exp(1i*Y)*sin(Y)/Y with
-%   Y = dt*(lam_m-lam_n)/2.  The exponent is purely imaginary, so there is no
-%   cancellation and no threshold to tune; only Y == 0 is masked.
+%TIME_AVERAGE_HTIL Closed-form int_0^dt expm(1i*H*s) dH expm(-1i*H*s) ds.
     lam = lam(:);
     Y = 0.5 * dt * (lam - lam.');
     S = ones(size(Y));

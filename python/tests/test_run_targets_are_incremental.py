@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: (C) 2026 F. C. Langbein <frank@langbein.org>
+# SPDX-FileCopyrightText: (C) 2026 S. P. O'Neil <sean.oneil@westpoint.edu>
+# SPDX-FileCopyrightText: (C) 2026 S. Schirmer <s.m.shermer@gmail.com>
+# SPDX-FileCopyrightText: (C) 2026 C. A. Weidner <c.weidner@bristol.ac.uk>
+# SPDX-FileCopyrightText: (C) 2026 E. A. Jonckheere <jonckhee@usc.edu>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""A run stage requests files; it does not run a driver.
+
+`run-PAPER-EXPNAME` is phony, so its recipe runs whenever named. A recipe
+that invokes a driver there recomputes on every `make run`, however
+current the results. Two paper-1 stages therefore reran a 61-controller case
+study and three time-bandwidth comparisons on a tree that needed neither.
+The python branch now delegates to a file set, and the file rules decide.
+Timing the build would not catch this: a stale recomputation looks like a
+slow one."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+#: One run stage: run-QRM-margins, run-xQRM-open. `run-QRM` and
+#: `run-xQRM` are aggregates that merely name other targets.
+STAGE = re.compile(r"^(run-[A-Za-z]+-[a-z0-9-]+):[^\n]*\n((?:\t[^\n]*\n)*)", re.M)
+
+#: A Python driver invocation. The peers are invoked via MRUN/ORUN and
+#: have no file rules, so they lie outside this check.
+DRIVER = re.compile(r"\$\(XRUN\)/run_|scripts/run_[a-z0-9_]+\.py")
+
+#: Where the python branch of a stage recipe begins.
+PYTHON_BRANCH = 'test "$(ENGINE)" = python'
+
+
+def _stages():
+    text = (ROOT / "Makefile").read_text()
+    found = STAGE.findall(text)
+    assert found, "no run-PAPER-EXPNAME targets found; did the naming change?"
+    return found
+
+
+def test_no_stage_runs_a_python_driver_in_its_own_recipe():
+    """Every stage delegates, so an up-to-date tree incurs no cost."""
+    offenders = []
+    for name, recipe in _stages():
+        for line in recipe.splitlines():
+            if "$(MRUN)" in line or "$(ORUN)" in line:
+                continue  # a peer, which has no file rules
+            if DRIVER.search(line):
+                offenders.append(f"{name}: {line.strip()}")
+    assert not offenders, (
+        "these run stages invoke a driver directly, so they recompute on "
+        "every make run:\n  " + "\n  ".join(offenders)
+    )
+
+
+def test_every_stage_delegates_to_a_file_set():
+    """The delegation names a FILES_ variable, which is what make can date."""
+    missing = []
+    for name, recipe in _stages():
+        if "$(MAKE) $(FILES_" not in recipe:
+            missing.append(name)
+    assert not missing, "these run stages never ask make for a file set: " + ", ".join(
+        missing
+    )

@@ -1,0 +1,91 @@
+{
+  "digits": 50,
+  "threshold": "999/1000",
+  "cnot": [
+    {
+      "seed": 20260810,
+      "channel": "X2",
+      "witness": "static_witness",
+      "amplitude": "757407611260113/18014398509481984",
+      "fidelity": "0.998999999984674832236463962819",
+      "below_threshold": true,
+      "within_enclosure": true
+    },
+    {
+      "seed": 20260810,
+      "channel": "X2",
+      "witness": "trajectory_witness",
+      "amplitude": "3813168227874909/288230376151711744",
+      "fidelity": "0.998966370357074454904598045061",
+      "below_threshold": true,
+      "within_enclosure": true
+    },
+    {
+      "seed": 20260822,
+      "channel": "X2",
+      "witness": "static_witness",
+      "amplitude": "2431323117513659/72057594037927936",
+      "fidelity": "0.998999999996834539464835691252",
+      "below_threshold": true,
+      "within_enclosure": true
+    },
+    {
+      "seed": 20260822,
+      "channel": "X2",
+      "witness": "trajectory_witness",
+      "amplitude": "2899851830700559/288230376151711744",
+      "fidelity": "0.998962564329828730642470375494",
+      "below_threshold": true,
+      "within_enclosure": true
+    },
+    {
+      "seed": 20260823,
+      "channel": "X2",
+      "witness": "static_witness",
+      "amplitude": "181491650315805/4503599627370496",
+      "fidelity": "0.998999999988475879251849370044",
+      "below_threshold": true,
+      "within_enclosure": true
+    },
+    {
+      "seed": 20260823,
+      "channel": "X2",
+      "witness": "trajectory_witness",
+      "amplitude": "902725102380637/72057594037927936",
+      "fidelity": "0.998982578415535573494081871569",
+      "below_threshold": true,
+      "within_enclosure": true
+    }
+  ],
+  "not_pulse": {
+    "k": "0.462366051482082373648466730449",
+    "a": "19.8253174018607468353510864216",
+    "limit_nominal_fidelity": "1.0",
+    "witnesses": [
+      {
+        "pulse": "constant",
+        "detuning": "0.071",
+        "midtime_sign_switch": false,
+        "fidelity": "0.998978757676169944203980753696",
+        "below_threshold": true,
+        "final_phase_minus_pi_over_2": "0.0"
+      },
+      {
+        "pulse": "limit",
+        "detuning": "0.67",
+        "midtime_sign_switch": false,
+        "fidelity": "0.998992731673903497626482654502",
+        "below_threshold": true,
+        "final_phase_minus_pi_over_2": "-8.7659e-26"
+      },
+      {
+        "pulse": "limit",
+        "detuning": "0.054",
+        "midtime_sign_switch": true,
+        "fidelity": "0.998950221428102573183111307474",
+        "below_threshold": true,
+        "final_phase_minus_pi_over_2": "-8.7659e-26"
+      }
+    ]
+  }
+}

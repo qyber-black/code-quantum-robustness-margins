@@ -6,9 +6,21 @@
 # SPDX-FileCopyrightText: (C) 2026 E. A. Jonckheere <jonckhee@usc.edu>
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Synthesize an ensemble of fidelity-maximising controllers -> results/synth-python/.
+"""Synthesise a controller ensemble on the main three-qubit problem.
 
-Does not modify data/controllers/problem9_tf15_K32_quasi-newton/.
+The script runs n_opt L-BFGS-B / GRAPE optimisations from random initial controls
+on --problem-mat (default: the main ensemble's problem9.mat, copied,
+not modified). Options: --n-opt, --seed (first seed; run i uses
+seed + i), --sigma (initial control scale), --tf, --tau, --maxiter,
+--ftol, --out, --problem-mat.
+
+Writes to results/synth-python/ (or --out):
+    problem9.mat: copy of the source problem.
+    controllers.csv: no header, one row per run in load_controllers
+        format: problem id, run id, tf, tau, error, packed controls.
+    meta.json: optimiser settings, source path, analysis filter,
+        runs with error <= DEFAULT_MAX_ERROR, and error min, max,
+        median.
 """
 
 from __future__ import annotations
@@ -21,6 +33,8 @@ from pathlib import Path
 import numpy as np
 from qrobustness import load_problem, optimize_controller, pack_controls
 
+from _drivers import DEFAULT_MAX_ERROR
+
 ROOT = Path(__file__).resolve().parents[1]
 PAPER_CTRL = ROOT / "data/controllers/problem9_tf15_K32_quasi-newton"
 OUT_DEFAULT = ROOT / "results/synth-python"
@@ -31,6 +45,7 @@ PROBLEM_ID = 9
 
 
 def write_controllers_csv(path: Path, rows: list[dict]) -> None:
+    """Write the ensemble in the flat format that load_controllers reads."""
     lines = []
     for r in rows:
         vals = [
@@ -47,7 +62,8 @@ def write_controllers_csv(path: Path, rows: list[dict]) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
+    """Synthesise the ensemble and store it with its provenance."""
+    ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--n-opt", type=int, default=100)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--sigma", type=float, default=1.0)
@@ -100,7 +116,7 @@ def main() -> None:
             }
         )
         print(
-            f"[{i+1}/{args.n_opt}] seed={seed_i} "
+            f"[{i + 1}/{args.n_opt}] seed={seed_i} "
             f"fid_init={res.fid_init:.6g} fid={res.fid:.6g} err={res.error:.3e} "
             f"iters={res.n_iter}",
             flush=True,
@@ -121,15 +137,22 @@ def main() -> None:
         "maxiter": args.maxiter,
         "ftol": args.ftol,
         "problem_mat_source": str(args.problem_mat.resolve()),
-        "analysis_filter": "eps0 <= 1e-4 (paper; applied by load_controllers, not here)",
-        "n_accepted_1e-4": int(np.sum(errs <= 1e-4)),
+        "analysis_filter": (
+            f"eps0 <= {DEFAULT_MAX_ERROR:g} "
+            "(paper; applied by load_controllers, not here)"
+        ),
+        # Key name shared with the MATLAB peer; the count uses DEFAULT_MAX_ERROR.
+        "n_accepted_1e-4": int(np.sum(errs <= DEFAULT_MAX_ERROR)),
         "error_min": float(errs.min()),
         "error_max": float(errs.max()),
         "error_median": float(np.median(errs)),
     }
     (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
     print(f"Wrote {csv_path} and {out / 'meta.json'}")
-    print(f"Accepted with eps<=1e-4: {meta['n_accepted_1e-4']}/{args.n_opt}")
+    print(
+        f"Accepted with eps<={DEFAULT_MAX_ERROR:g}: "
+        f"{meta['n_accepted_1e-4']}/{args.n_opt}"
+    )
 
 
 if __name__ == "__main__":

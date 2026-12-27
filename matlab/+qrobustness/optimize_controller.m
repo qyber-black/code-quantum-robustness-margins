@@ -1,14 +1,27 @@
 function res = optimize_controller(H0, H1, H2, Uf, tf, tau, varargin)
-%OPTIMIZE_CONTROLLER Maximize gate fidelity via fminunc (quasi-Newton) + GRAPE.
+%OPTIMIZE_CONTROLLER Maximise gate fidelity by L-BFGS-B with GRAPE gradients.
+%   H0, H1, H2 - drift and control Hamiltonians
+%   Uf         - target gate
+%   tf, tau    - gate time and number of intervals
+%   res        - struct with fields u1, u2, fid, error, fid_init, n_iter,
+%                success, message
 %
-%   Name-value:
-%     'u1_init','u2_init'  initial pulses (default: N(0,sigma^2))
-%     'sigma'              init std (default 1)
-%     'seed'               RNG seed for init (default [])
-%     'method'             'exact' (default) or 'quadrature' segment derivative
-%     'n_quad'             quadrature nodes, used only by 'quadrature' (default 32)
-%     'maxiter'            fminunc MaxIterations (default 500)
-%     'ftol'               StepTolerance / OptimalityTolerance scale (default 1e-12)
+%   Name-value options:
+%     'u1_init', 'u2_init' - initial controls (default sigma times standard
+%                            normals, u1 drawn before u2)
+%     'sigma'              - initial standard deviation (default 1)
+%     'seed'               - seed of the start (default []: MATLAB's global
+%                            randn stream, like Python's unseeded start)
+%     'method'             - 'exact' (default) or 'quadrature'
+%     'n_quad'             - Gauss-Legendre nodes for 'quadrature' (default 32)
+%     'maxiter'            - maximum iterations (default 500)
+%     'ftol'               - L-BFGS-B relative reduction tolerance (default 1e-12)
+%
+%   Seeded start: NumPy default_rng(seed) (qrobustness.nprandom). Search:
+%   qrobustness.lbfgsb with SciPy defaults otherwise, so a seed matches
+%   the Python controller to rounding.
+%
+%   Peer of python/src/qrobustness/optimize.py:optimize_controller.
 
     p = inputParser;
     addParameter(p, 'u1_init', []);
@@ -24,15 +37,25 @@ function res = optimize_controller(H0, H1, H2, Uf, tf, tau, varargin)
 
     dt = tf / tau;
     if ~isempty(opt.seed)
-        rng(opt.seed);
+        g = qrobustness.nprandom.default_rng(opt.seed);
     end
     if isempty(opt.u1_init)
-        u1_init = opt.sigma * randn(1, tau);
+        if isempty(opt.seed)
+            u1_init = opt.sigma * randn(1, tau);
+        else
+            [z, g] = qrobustness.nprandom.standard_normal(g, tau);
+            u1_init = 0 + opt.sigma * z;
+        end
     else
         u1_init = opt.u1_init(:).';
     end
     if isempty(opt.u2_init)
-        u2_init = opt.sigma * randn(1, tau);
+        if isempty(opt.seed)
+            u2_init = opt.sigma * randn(1, tau);
+        else
+            z = qrobustness.nprandom.standard_normal(g, tau);
+            u2_init = 0 + opt.sigma * z;
+        end
     else
         u2_init = opt.u2_init(:).';
     end
@@ -43,35 +66,15 @@ function res = optimize_controller(H0, H1, H2, Uf, tf, tau, varargin)
     H_list0 = qrobustness.perturbed_hamiltonians(H0, H1, H2, u1_init, u2_init, 'H0', 0);
     fid_init = qrobustness.gate_fidelity(qrobustness.propagator(H_list0, dt), Uf);
 
-    x0 = pack_controls(u1_init, u2_init);
+    x0 = qrobustness.pack_controls(u1_init, u2_init);
     dU_opts = qrobustness.parse_dU_options('method', opt.method, 'n_quad', opt.n_quad);
 
     obj = @(x) error_and_grad(x, H0, H1, H2, Uf, dt, tau, dU_opts);
 
-    % Octave ships fminunc in core but not optimoptions, so build the option
-    % struct with optimset there.  Same quasi-Newton objective+gradient path;
-    % only the option spelling differs, so no toolbox or package is required.
-    if qrobustness.compat.is_octave()
-        opts = optimset( ...
-            'GradObj', 'on', ...
-            'Display', 'off', ...
-            'MaxIter', opt.maxiter, ...
-            'TolFun', opt.ftol, ...
-            'TolX', opt.ftol);
-    else
-        opts = optimoptions('fminunc', ...
-            'Algorithm', 'quasi-newton', ...
-            'SpecifyObjectiveGradient', true, ...
-            'Display', 'off', ...
-            'MaxIterations', opt.maxiter, ...
-            'OptimalityTolerance', opt.ftol, ...
-            'StepTolerance', opt.ftol);
-    end
-
-    [x, fval, exitflag, output] = fminunc(obj, x0, opts);
-    [u1, u2] = unpack_controls(x, tau);
-    % Clamp: roundoff can push F slightly above 1 (negative error).
-    fid = min(1, max(0, 1 - fval));
+    out = qrobustness.lbfgsb(obj, x0, [], [], 'maxiter', opt.maxiter, 'ftol', opt.ftol);
+    [u1, u2] = qrobustness.unpack_controls(out.x, tau);
+    % Clamp: roundoff can drive F slightly above 1.
+    fid = min(1, max(0, 1 - out.fun));
 
     res = struct();
     res.u1 = u1;
@@ -79,37 +82,19 @@ function res = optimize_controller(H0, H1, H2, Uf, tf, tau, varargin)
     res.fid = fid;
     res.error = max(0, 1 - fid);
     res.fid_init = fid_init;
-    % Octave's output struct carries iterations but no message field.
-    if isfield(output, 'iterations')
-        res.n_iter = output.iterations;
-    else
-        res.n_iter = NaN;
-    end
-    res.success = exitflag > 0;
-    if isfield(output, 'message')
-        res.message = output.message;
-    else
-        res.message = sprintf('fminunc exitflag %d', exitflag);
-    end
+    res.n_iter = out.nit;
+    res.success = out.success;
+    res.message = out.message;
 end
 
 function [f, g] = error_and_grad(x, H0, H1, H2, Uf, dt, tau, dU_opts)
-    [u1, u2] = unpack_controls(x, tau);
+% Objective and gradient for L-BFGS-B: gate error and its derivative
+%   with respect to the packed control vector.
+    [u1, u2] = qrobustness.unpack_controls(x, tau);
     [F, g1, g2] = qrobustness.fidelity_and_gradient(H0, H1, H2, u1, u2, Uf, dt, ...
         'method', dU_opts.method, 'n_quad', dU_opts.n_quad);
     f = 1 - F;
-    g = -pack_controls(g1, g2);
-end
-
-function x = pack_controls(u1, u2)
-    u = [u1(:).'; u2(:).'];  % 2 x tau; u(:) is column-major interleave
-    x = u(:);
-end
-
-function [u1, u2] = unpack_controls(x, tau)
-    u = reshape(x, 2, tau);
-    u1 = u(1, :);
-    u2 = u(2, :);
+    g = -qrobustness.pack_controls(g1, g2);
 end
 
 % SPDX-FileCopyrightText: (C) 2026 F. C. Langbein <frank@langbein.org>

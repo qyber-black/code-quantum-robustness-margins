@@ -6,15 +6,31 @@
 # SPDX-FileCopyrightText: (C) 2026 E. A. Jonckheere <jonckhee@usc.edu>
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
-r"""Full paper case study in Python -> results/lipschitz-margin-python/.
+"""Single-parameter case study on the main ensemble.
 
-Computes margins and \zeta, writes margins CSV + correlations tex, and paper-style plots
-(including H*_all sweeps when --sweep is set; Makefile always passes --sweep).
+Per controller and structure H0, H1, H2: iterated margin M (arms
+M^- and M^+) and differential sensitivity zeta_j. It also writes the
+correlation table of nominal error, M_j and |zeta_j|, and rank
+tests of M_j against |zeta_j| with a Holm correction.
+
+Options: --FT, --out, --sweep (fidelity-versus-delta sweeps and
+H*_all.png; the Makefile always passes it), --no-plots,
+--controller-dir (problem9.mat and controllers.csv), --max-error.
+
+Writes results/lipschitz-margin-python/ (or --out):
+    margins_table_<FT>.csv (also build/margins_table_<FT>_python.csv):
+        controller, fid, err: instance and nominal fidelity / error.
+        M_<s>, Mm_<s>, Mp_<s>, zeta_<s>: M, M^-, M^+, zeta for s in H0, H1, H2.
+    correlations_<FT>.tex: tabular, Pearson above and Spearman below the
+        diagonal, over err, M_j and |zeta_j|.
+    focal_tests_<FT>.csv: comparison, n, spearman_rho, p_two_sided, p_holm,
+        kendall_tau_b, kendall_p_two_sided, kendall_p_holm.
+    robustness_margins_fid_err.png, robustness_margins_sensitivity.png, and
+        with --sweep H0_all.png, H1_all.png, H2_all.png.
 """
 
 from __future__ import annotations
 
-import argparse
 import csv
 from pathlib import Path
 from typing import Sequence
@@ -39,16 +55,28 @@ from qrobustness.plotting import (
     plot_margins_vs_sensitivity,
 )
 
+from _drivers import (
+    DEFAULT_ETA,
+    DEFAULT_MAX_ERROR,
+    ZETA_N_QUAD,
+    base_parser,
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 CTRL = ROOT / "data/controllers/problem9_tf15_K32_quasi-newton"
 OUT_DIR = ROOT / "results/lipschitz-margin-python"
 BUILD = ROOT / "build"
 
-FT = 0.999
-ETA = 1e-6
+ETA = DEFAULT_ETA
 K_MAX = 10000
 AUDIT_MARGIN_TOL = 1e-10
 STRUCTURES = ("H0", "H1", "H2")
+#: Fidelity-vs-delta sweep: slightly past the wider margin arm, with a
+#: fallback span when the margin is zero.
+SWEEP_SPAN_FACTOR = 1.05
+SWEEP_SPAN_FALLBACK = 1e-3
+SWEEP_POINTS = 401
+
 XLIMS = {
     "H0": (-8e-3, 8e-3),
     "H1": (-2e-2, 2e-2),
@@ -56,15 +84,12 @@ XLIMS = {
 }
 
 
-#: The three margin-versus-sensitivity comparisons of interest. The paper
-#: reports Table I descriptively (Pearson and Spearman); the rank tests below
-#: are a code-level cross-check that the descriptive reading holds up, with a
-#: Holm correction across the family so the multiplicity is fixed in advance.
+#: The three M_j versus |zeta_j| comparisons tested in focal_tests.
 FOCAL_PAIRS = tuple((f"M_H{j}", f"zeta_H{j}") for j in range(3))
 
 
 def holm(pvals: Sequence[float]) -> list[float]:
-    """Holm-Bonferroni step-down adjusted p-values (monotone, capped at 1)."""
+    """Holm-Bonferroni step-down adjusted p-values (monotonic, capped at 1)."""
     m = len(pvals)
     order = sorted(range(m), key=lambda i: pvals[i])
     adj = [0.0] * m
@@ -76,62 +101,69 @@ def holm(pvals: Sequence[float]) -> list[float]:
 
 
 def focal_tests(rows: list[dict]) -> list[dict]:
-    """Rank correlations and two-sided tests for M_j vs |zeta_j|.
-
-    A cross-check, not a paper claim: Table I is reported descriptively.
-    Spearman's rho matches Table I's lower triangle; Kendall's tau_b is the
-    other standard rank statistic and is computed alongside it to confirm the
-    reading does not depend on which one is used. Each carries its own Holm
-    correction across the same family of three.
-    """
+    """Spearman rho and Kendall tau_b, with two-sided and Holm-adjusted
+    p-values, for each pair in FOCAL_PAIRS."""
     out = []
     for j, (mkey, zkey) in enumerate(FOCAL_PAIRS):
         M = np.array([r[mkey] for r in rows], dtype=float)
         Z = np.abs(np.array([r[zkey] for r in rows], dtype=float))
         rho = spearmanr(M, Z)
         tau, tau_p = kendalltau(M, Z, variant="b")
-        out.append({
-            "j": j,
-            "rho": float(rho.statistic),
-            "p": float(rho.pvalue),
-            "tau_b": float(tau),
-            "tau_p": float(tau_p),
-        })
-    for rec, padj in zip(out, holm([r["p"] for r in out])):
+        out.append(
+            {
+                "j": j,
+                "rho": float(rho.statistic),
+                "p": float(rho.pvalue),
+                "tau_b": float(tau),
+                "tau_p": float(tau_p),
+            }
+        )
+    for rec, padj in zip(out, holm([r["p"] for r in out]), strict=True):
         rec["p_holm"] = padj
-    for rec, padj in zip(out, holm([r["tau_p"] for r in out])):
+    for rec, padj in zip(out, holm([r["tau_p"] for r in out]), strict=True):
         rec["tau_p_holm"] = padj
     return out
 
 
 def write_focal_tests(rows: list[dict], path: Path) -> list[dict]:
-    """Emit the focal inference so the paper prose is generated, not typed."""
+    """Write focal_tests(rows) to path as CSV and return the records."""
     recs = focal_tests(rows)
-    # lineterminator="\n": every other CSV in the tree is LF, and csv.writer
-    # defaults to CRLF.
+    # LF line endings, as in every other CSV in the tree.
     with path.open("w", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
-        w.writerow([
-            "comparison", "n",
-            "spearman_rho", "p_two_sided", "p_holm",
-            "kendall_tau_b", "kendall_p_two_sided", "kendall_p_holm",
-        ])
+        w.writerow(
+            [
+                "comparison",
+                "n",
+                "spearman_rho",
+                "p_two_sided",
+                "p_holm",
+                "kendall_tau_b",
+                "kendall_p_two_sided",
+                "kendall_p_holm",
+            ]
+        )
         for r in recs:
-            w.writerow([
-                f"M_H{r['j']}_vs_abs_zeta_H{r['j']}",
-                len(rows),
-                f"{r['rho']:.6f}", f"{r['p']:.6e}", f"{r['p_holm']:.6e}",
-                f"{r['tau_b']:.6f}", f"{r['tau_p']:.6e}", f"{r['tau_p_holm']:.6e}",
-            ])
+            w.writerow(
+                [
+                    f"M_H{r['j']}_vs_abs_zeta_H{r['j']}",
+                    len(rows),
+                    f"{r['rho']:.6f}",
+                    f"{r['p']:.6e}",
+                    f"{r['p_holm']:.6e}",
+                    f"{r['tau_b']:.6f}",
+                    f"{r['tau_p']:.6e}",
+                    f"{r['tau_p_holm']:.6e}",
+                ]
+            )
     return recs
 
 
 def write_correlation_tex(rows: list[dict], path: Path) -> None:
-    # M_j = min(M_j-, M_j+) is invariant under reversal of the parameter
-    # coordinate, while zeta_j changes sign, so |zeta_j| is the
-    # orientation-invariant local comparator: correlating against signed
-    # zeta can hide a relationship by mixing the two signs.  The table
-    # therefore uses |zeta_j|, matching plot_margins_vs_sensitivity (Fig. 3).
+    """Write the correlation tabular: Pearson above the diagonal, Spearman
+    rho below it."""
+    # |zeta_j|, not zeta_j: M_j is invariant under reversing the parameter
+    # sign while zeta_j changes sign.
     vars_ = ["err", "M_H0", "M_H1", "M_H2", "zeta_H0", "zeta_H1", "zeta_H2"]
     absolute = {"zeta_H0", "zeta_H1", "zeta_H2"}
     labels = [
@@ -143,19 +175,20 @@ def write_correlation_tex(rows: list[dict], path: Path) -> None:
         r"$|\zeta_1|$",
         r"$|\zeta_2|$",
     ]
-    X = np.column_stack([
-        np.abs(np.array([r[v] for r in rows], dtype=float))
-        if v in absolute
-        else np.array([r[v] for r in rows], dtype=float)
-        for v in vars_
-    ])
-    # Pearson (upper) / Spearman rho (lower): linear and monotone-rank
-    # association side by side, both descriptive.  Reporting the pair shows a
-    # result is not an artefact of linear scaling alone or of outliers.
+    X = np.column_stack(
+        [
+            np.abs(np.array([r[v] for r in rows], dtype=float))
+            if v in absolute
+            else np.array([r[v] for r in rows], dtype=float)
+            for v in vars_
+        ]
+    )
+    # Pearson (upper) and Spearman rho (lower).
     P = np.corrcoef(X, rowvar=False)
 
-    S = np.eye(7)
-    for i in range(7):
+    n_vars = len(vars_)
+    S = np.eye(n_vars)
+    for i in range(n_vars):
         for j in range(i):
             S[i, j] = S[j, i] = spearmanr(X[:, i], X[:, j]).statistic
 
@@ -166,9 +199,9 @@ def write_correlation_tex(rows: list[dict], path: Path) -> None:
         " & " + " & ".join(labels) + r" \\",
         r"\midrule",
     ]
-    for i in range(7):
+    for i in range(n_vars):
         cells = [labels[i]]
-        for j in range(7):
+        for j in range(n_vars):
             if i == j:
                 v = 1.0
             elif j > i:
@@ -255,9 +288,14 @@ def write_margin_audit(rows: list[dict], out: Path, ft: float) -> None:
         rf"\newcommand{{\QRMAudit{name}}}{{{value:g}}}"
         for name, value in values.items()
     ]
-    lines.append(rf"\newcommand{{\QRMAuditControllers}}{{{len({r['controller'] for r in rows})}}}")
-    for structure, name in (("H0", "DriftSpread"), ("H1", "ControlOneSpread"),
-                            ("H2", "ControlTwoSpread")):
+    lines.append(
+        rf"\newcommand{{\QRMAuditControllers}}{{{len({r['controller'] for r in rows})}}}"
+    )
+    for structure, name in (
+        ("H0", "DriftSpread"),
+        ("H1", "ControlOneSpread"),
+        ("H2", "ControlTwoSpread"),
+    ):
         data = [r["M"] for r in rows if r["structure"] == structure]
         lines.append(rf"\newcommand{{\QRMAudit{name}}}{{{max(data) / min(data):.1f}}}")
     coefficient, power = f"{AUDIT_MARGIN_TOL:.0e}".split("e")
@@ -301,19 +339,14 @@ def plot_results(rows: list[dict], sweeps: dict, ft: float, out: Path) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
+    """Run the complete case study: margins, sensitivities, tables and plots."""
+    ap = base_parser(OUT_DIR, description=__doc__)
     ap.add_argument(
         "--sweep",
         action="store_true",
         help="Compute fidelity-vs-delta sweeps and H*_all.png",
     )
     ap.add_argument("--no-plots", action="store_true", help="Skip figure generation")
-    ap.add_argument(
-        "--out",
-        type=Path,
-        default=OUT_DIR,
-        help="Publish directory (default: results/lipschitz-margin-python)",
-    )
     ap.add_argument(
         "--controller-dir",
         type=Path,
@@ -324,14 +357,8 @@ def main() -> None:
     ap.add_argument(
         "--max-error",
         type=float,
-        default=1e-4,
+        default=DEFAULT_MAX_ERROR,
         help="Nominal error filter for load_controllers",
-    )
-    ap.add_argument(
-        "--FT",
-        type=float,
-        default=FT,
-        help="Fidelity threshold for margins (default 0.999)",
     )
     args = ap.parse_args()
     ft = args.FT
@@ -370,8 +397,15 @@ def main() -> None:
                 tag,
             )
             margin = iterative_margin(
-                fid_fn, L, ft, mu0=0.0, eta=ETA, omega=(-np.inf, np.inf),
-                k_max=K_MAX, method="algorithm1", return_diagnostics=True,
+                fid_fn,
+                L,
+                ft,
+                mu0=0.0,
+                eta=ETA,
+                omega=(-np.inf, np.inf),
+                k_max=K_MAX,
+                method="algorithm1",
+                return_diagnostics=True,
                 margin_tol=AUDIT_MARGIN_TOL,
             )
             audit = margin_audit_record(i + 1, tag, margin)
@@ -382,17 +416,19 @@ def main() -> None:
             dH = dH_structure(
                 problem["H0"], problem["H1"], problem["H2"], c["u1"], c["u2"], tag
             )
-            zeta = differential_sensitivity(H_list, dH, dt, problem["Uf"], n_quad=32)
-            row[f"M_{tag}"] = float(audit["M"])
-            row[f"Mm_{tag}"] = float(audit["M_minus"])
-            row[f"Mp_{tag}"] = float(audit["M_plus"])
+            zeta = differential_sensitivity(
+                H_list, dH, dt, problem["Uf"], n_quad=ZETA_N_QUAD
+            )
+            row[f"M_{tag}"] = float(margin.M)
+            row[f"Mm_{tag}"] = float(margin.M_minus)
+            row[f"Mp_{tag}"] = float(margin.M_plus)
             row[f"zeta_{tag}"] = float(zeta)
 
             if args.sweep:
-                span = 1.05 * max(audit["M_minus"], audit["M_plus"])
+                span = SWEEP_SPAN_FACTOR * max(margin.M_minus, margin.M_plus)
                 if span <= 0:
-                    span = 1e-3
-                x = np.linspace(-span, span, 401)
+                    span = SWEEP_SPAN_FALLBACK
+                x = np.linspace(-span, span, SWEEP_POINTS)
                 x, F = fidelity_vs_delta(fid_fn, x)
                 sweeps[tag]["X"].append(x)
                 sweeps[tag]["Y"].append(1.0 - F)
@@ -407,7 +443,8 @@ def main() -> None:
     fields = list(rows[0].keys())
     for dest in (out / csv_name, BUILD / f"margins_table_{ft:g}_python.csv"):
         with dest.open("w", newline="") as f:
-            # lineterminator: match the MATLAB peer, which writes LF.
+            # LF line endings, as the MATLAB peer writes.
+
             w = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
             w.writeheader()
             w.writerows(rows)

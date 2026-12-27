@@ -1,0 +1,33 @@
+{
+ "by_rule_band": {
+  "angular/band=0.0": {
+   "M_below_enclosed_witness": 854,
+   "M_inside_enclosed_bracket": 227,
+   "M_upper_above_enclosed_prefix": 854,
+   "float_bracket_meets_enclosed": 854,
+   "n": 854
+  },
+  "angular/band=1e-10": {
+   "M_below_enclosed_witness": 854,
+   "M_inside_enclosed_bracket": 0,
+   "M_upper_above_enclosed_prefix": 854,
+   "float_bracket_meets_enclosed": 854,
+   "n": 854
+  },
+  "precursor/band=0.0": {
+   "M_below_enclosed_witness": 366,
+   "M_inside_enclosed_bracket": 103,
+   "M_upper_above_enclosed_prefix": 366,
+   "float_bracket_meets_enclosed": 366,
+   "n": 366
+  },
+  "precursor/band=1e-10": {
+   "M_below_enclosed_witness": 366,
+   "M_inside_enclosed_bracket": 0,
+   "M_upper_above_enclosed_prefix": 366,
+   "float_bracket_meets_enclosed": 366,
+   "n": 366
+  }
+ },
+ "contradictions": []
+}

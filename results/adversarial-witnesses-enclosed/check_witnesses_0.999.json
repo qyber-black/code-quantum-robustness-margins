@@ -1,0 +1,50 @@
+{
+ "threshold": "0.999",
+ "enclosed": {
+  "tv_bracket": {
+   "trajectories": 5,
+   "violated": 5,
+   "violated_wc": 5,
+   "max_float_gap": 8.619e-16
+  },
+  "validity": {
+   "trajectories": 7,
+   "violated": 7,
+   "violated_wc": 7,
+   "max_float_gap": 5.651e-15
+  },
+  "singlequbit": {
+   "trajectories": 2,
+   "violated": 2,
+   "violated_wc": 2,
+   "max_float_gap": 1.981e-15
+  },
+  "robust_vs_nominal": {
+   "trajectories": 80,
+   "violated": 80,
+   "violated_wc": 80,
+   "max_float_gap": 4.292e-15
+  }
+ },
+ "searched": {
+  "tv_bracket": {
+   "searches": 5,
+   "not_reproduced": 0
+  },
+  "validity": {
+   "searches": 12,
+   "not_reproduced": 12
+  },
+  "singlequbit": {
+   "searches": 2,
+   "not_reproduced": 0
+  },
+  "robust_vs_nominal": {
+   "searches": 80,
+   "not_reproduced": 0
+  }
+ },
+ "amplitude_above_reported_m_adv": [],
+ "not_violated": [],
+ "seconds": 6.1
+}

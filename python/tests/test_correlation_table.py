@@ -5,7 +5,7 @@
 # SPDX-FileCopyrightText: (C) 2026 E. A. Jonckheere <jonckhee@usc.edu>
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The paper must verify the coefficients it actually includes."""
+"""The paper must verify the coefficients that it includes."""
 
 import sys
 from pathlib import Path

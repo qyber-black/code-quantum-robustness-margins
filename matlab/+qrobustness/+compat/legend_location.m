@@ -1,9 +1,7 @@
 function loc = legend_location()
 %LEGEND_LOCATION Portable 'Location' value for legend.
-%   loc = LEGEND_LOCATION() returns 'best' under MATLAB and 'northeast' under
-%   Octave, which has not implemented 'best' and substitutes 'northeast' with
-%   a warning.  Requesting the substitute directly gives the same placement
-%   without the warning.
+%   Returns 'best' under MATLAB and 'northeast' under Octave. Octave does
+%   not implement 'best'.
 
     if qrobustness.compat.is_octave()
         loc = 'northeast';

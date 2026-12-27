@@ -1,10 +1,9 @@
 {
-  "title": "Fidelity-Based Quantum Robustness Margins",
-  "description": "<p>Toolbox for <strong>analysing</strong> (and optionally <strong>synthesising</strong>) piecewise-constant coherent quantum gate controllers under scalar structured Hamiltonian perturbations, accompanying the paper <em>Fidelity-Based Robustness Margins for Quantum Control</em>.</p><p>It implements the gate-fidelity sensitivity bound, the Lipschitz constant it induces, and an iterative one-dimensional robustness margin that certifies finite perturbations preserving a prescribed fidelity threshold. MATLAB, Octave and Python implementations are peers, cross-checked by golden fixtures and consistency tests, and reproduce the paper's three-qubit case study end to end. A supplementary layer implements the Kosut-Lidar-Rabitz fundamental bound (arXiv:2507.01215) specialised to this closed-system coherent perturbation model, so the margin it implies can be compared with the certified Lipschitz margin.</p>",
+  "title": "Quantum Robustness Margins",
+  "description": "<p>Toolbox for analysing finite-time quantum control under structured Hamiltonian and dissipative uncertainty. It computes fidelity bounds and robustness margins for unitary transformations, state preparation and storage. It also supports synthesis of piecewise-constant gate controls. Python is the reference implementation, with matching MATLAB and Octave routines and cross-language consistency tests.</p>",
   "license": "AGPL-3.0-or-later",
   "upload_type": "software",
-  "version": "1.0.3",
-  "publication_date": "2026-10-27",
+  "version": "1.1.0",
   "language": "eng",
   "access_right": "open",
   "creators": [
@@ -45,15 +44,9 @@
   "related_identifiers": [
     {
       "identifier": "https://qyber.black/spinnet/code-quantum-robustness-margins",
-      "relation": "isSupplementTo",
+      "relation": "isIdenticalTo",
       "scheme": "url",
       "resource_type": "software"
-    },
-    {
-      "identifier": "arXiv:2507.01215",
-      "relation": "references",
-      "scheme": "arxiv",
-      "resource_type": "publication-preprint"
     }
   ]
 }

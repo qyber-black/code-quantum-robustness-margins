@@ -1,0 +1,4 @@
+structure,spread,closed_form_certified,sdp_raw,sdp_certified,sdp_solver,free_certified
+H0,3,3.000000000000941,,,none,3.01947906827176
+H1,4,4.000000000000912,,,none,4.000000000366979
+H2,4,4.000000000000912,,,none,4.000000000367226

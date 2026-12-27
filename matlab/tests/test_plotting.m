@@ -1,5 +1,5 @@
 function test_plotting()
-%TEST_PLOTTING Preserve controller identities and distinguish plot quantities.
+%TEST_PLOTTING Preserve controller identities; distinguish plot quantities.
     qrobustness.compat.setup_graphics();
     err = [1e-4 1e-6 1e-5];
     M0 = [0.008 0.004 0.006];
